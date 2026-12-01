@@ -2,7 +2,7 @@
 let
   cfg = config.sqlch.gui;
 
-  sqlchGuiPython = pkgs.python3.withPackages (ps: with ps; [ pygobject3 ]);
+  sqlchGuiPython = pkgs.python3.withPackages (ps: with ps; [ pygobject3 numpy ]);
 
   launcher = pkgs.writeShellScriptBin "sqlch-gui" ''
     # Deliberately not appending the inherited $GI_TYPELIB_PATH / $LD_LIBRARY_PATH /
@@ -15,6 +15,7 @@ let
     export LD_LIBRARY_PATH="${pkgs.gtk4-layer-shell}/lib:${pkgs.graphene}/lib"
     export LD_PRELOAD="${pkgs.gtk4-layer-shell}/lib/libgtk4-layer-shell.so"
     export SQLCH_GUI_PALETTE="${cfg.palettePath}"
+    export SQLCH_PW_RECORD="${pkgs.pipewire}/bin/pw-record"
     export PYTHONPATH="${../.}:$PYTHONPATH"
     exec ${sqlchGuiPython}/bin/python3 -m sqlch_gui "$@"
   '';

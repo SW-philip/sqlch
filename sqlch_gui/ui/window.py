@@ -16,6 +16,7 @@ from .discover import DiscoverPanel
 from .radio_pane import RadioPane
 from .accounts_pane import AccountsPane
 from .playlist_pane import PlaylistPane
+from .visualizer import VisualizerPane
 from .dock_manager import DockManager
 from .overlay_card import OverlayCard
 from .source_pane import SourcePane
@@ -95,8 +96,9 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
             sized=False)
 
         panels = {"radio": self.radio, "playlist": lambda: PlaylistPane(self),
+                  "visualizer": VisualizerPane,
                   "accounts": lambda: AccountsPane(on_changed=self.accounts_changed)}
-        titles = {"accounts": "ACCOUNTS"}
+        titles = {"accounts": "ACCOUNTS", "visualizer": "VISUALIZER"}
         for name, src in SOURCES.items():
             panels[name] = lambda s=src: SourcePane(self, s)
             titles[name] = src.TITLE
@@ -107,6 +109,7 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
             nav=self.now_playing.nav_column,
             on_shown={"radio": self.radio.on_shown},
             on_hidden={"radio": self.radio.on_hidden},
+            expandable=("visualizer",),
         )
         self.now_playing.connect("nav-toggled", lambda _p, name: self.docks.toggle(name))
         self.connect("map", lambda _w: GLib.idle_add(self.docks.show_saved))
@@ -175,6 +178,9 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         load_custom_css()
         self.station_list.refresh()  # group headers bake palette hex into markup
         self.now_playing.vol_meter.queue_draw()  # volume ramp re-reads palette on next draw
+        vis = self.docks.windows["visualizer"].panel
+        if vis is not None:
+            vis.reload_palette()
         return False
 
     def on_close_request(self, win):

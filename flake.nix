@@ -35,6 +35,7 @@
         python3Packages.virtualenv
         python3Packages.pydbus
         python3Packages.pygobject3
+        python3Packages.numpy
         python3Packages.pytest
         glib
         gobject-introspection
