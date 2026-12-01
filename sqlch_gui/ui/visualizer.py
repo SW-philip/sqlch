@@ -18,10 +18,17 @@ from .spectrum import Smoother, band_levels
 
 SETTINGS_PATH = XDG_STATE / "sqlch-gui" / "visualizer.json"
 
-MODES = (("bars", "Bars"), ("mirror", "Mirror"), ("wave", "Wave"), ("radial", "Radial"))
-COLORS = (("dusk", "Dusk"), ("MOON", "Moon"), ("SUN", "Sun"),
+MODES = (("bars", "Bars"), ("mirror", "Mirror"), ("wave", "Wave"), ("radial", "Radial"),
+         ("classic", "Classic"), ("scope", "Scope"))
+WAVE_MODES = ("wave", "scope")
+LCD_MODES = ("classic", "scope")
+COLORS = (("dusk", "Dusk"), ("classic", "Classic"), ("MOON", "Moon"), ("SUN", "Sun"),
           ("FLARE", "Flare"), ("SPOT", "Spot"))
 DUSK_STOPS = ("MOON", "SUN", "FLARE")
+# Winamp's stock analyzer ramp, bottom to top. Deliberately not the palette:
+# it's the one color choice that is meant to look like 1998.
+CLASSIC_STOPS = ("#29ce10", "#7bd610", "#d6b521", "#de8c18", "#ef3110")
+CLASSIC_LCD, CLASSIC_DOT, CLASSIC_PEAK = "#000000", "#1c1c24", "#c6c6d6"
 FFT_SIZE = 2048
 WAVE_SIZE = 1024
 
@@ -76,6 +83,8 @@ class VisualizerPane(Gtk.Box):
         self.smoother = Smoother(self.settings["bars"], self.settings["smoothing"])
         self._tick_id = None
         self._colors = None
+        self._lcd_key = None
+        self._lcd_pattern = None
 
         self.canvas = Gtk.DrawingArea()
         self.canvas.add_css_class("vis-canvas")
@@ -264,7 +273,7 @@ class VisualizerPane(Gtk.Box):
     def _tick(self, _w, _clock):
         if (self.tap.error or "") != self.status.get_text():
             self._show_status(self.tap.error or "")
-        if self.settings["mode"] != "wave":
+        if self.settings["mode"] not in WAVE_MODES:
             levels = band_levels(self.tap.latest(FFT_SIZE), self.tap.rate,
                                  self.settings["bars"], self.settings["gain"])
             self.smoother.update(levels)
@@ -280,21 +289,81 @@ class VisualizerPane(Gtk.Box):
             self._colors = palette.load()
         return self._colors
 
-    def _source(self, cr, height):
-        colors = self._palette()
+    def _stops(self):
+        """Hex colors low to high for the chosen color; one entry = solid."""
         key = self.settings["color"]
-        if key != "dusk":
-            cr.set_source_rgb(*_rgb(colors.get(key, "#9ccfd8")))
+        colors = self._palette()
+        if key == "classic":
+            return CLASSIC_STOPS
+        if key == "dusk":
+            return tuple(colors.get(k, "#9ccfd8") for k in DUSK_STOPS)
+        return (colors.get(key, "#9ccfd8"),)
+
+    def _source(self, cr, height, top=0.0, mirrored=False):
+        """Color ramp from `height` (low) up to `top`; mirrored runs low at
+        the middle out to high at both edges, for the scope."""
+        stops = self._stops()
+        if len(stops) == 1:
+            cr.set_source_rgb(*_rgb(stops[0]))
             return
-        grad = cairo.LinearGradient(0, height, 0, 0)
-        for i, stop in enumerate(DUSK_STOPS):
-            grad.add_color_stop_rgb(i / (len(DUSK_STOPS) - 1), *_rgb(colors.get(stop, "#9ccfd8")))
+        grad = cairo.LinearGradient(0, height, 0, top)
+        last = len(stops) - 1
+        for i, hexv in enumerate(stops):
+            if mirrored:
+                grad.add_color_stop_rgb(0.5 + 0.5 * i / last, *_rgb(hexv))
+                grad.add_color_stop_rgb(0.5 - 0.5 * i / last, *_rgb(hexv))
+            else:
+                grad.add_color_stop_rgb(i / last, *_rgb(hexv))
         cr.set_source(grad)
+
+    def _peak_rgb(self):
+        if self.settings["color"] == "classic":
+            return _rgb(CLASSIC_PEAK)
+        return _rgb(self._palette().get("LIGHT", "#e0def4"))
+
+    def _lcd(self, cr, width, height):
+        """The dark dot-grid screen the classic modes sit on."""
+        if self.settings["color"] == "classic":
+            bg, dot = _rgb(CLASSIC_LCD), _rgb(CLASSIC_DOT)
+        else:
+            colors = self._palette()
+            bg, dot = _rgb(colors.get("UMBRA", "#0f0e17")), _rgb(colors.get("FADE", "#393552"))
+        key = (bg, dot)
+        if self._lcd_key != key:
+            tile = cairo.ImageSurface(cairo.FORMAT_RGB24, 3, 3)
+            tc = cairo.Context(tile)
+            tc.set_source_rgb(*bg)
+            tc.paint()
+            tc.set_source_rgb(*dot)
+            tc.rectangle(1, 1, 1, 1)
+            tc.fill()
+            self._lcd_pattern = cairo.SurfacePattern(tile)
+            self._lcd_pattern.set_extend(cairo.EXTEND_REPEAT)
+            self._lcd_key = key
+        r = min(8.0, width / 8, height / 8)
+        cr.new_sub_path()
+        cr.arc(width - r, r, r, -math.pi / 2, 0)
+        cr.arc(width - r, height - r, r, 0, math.pi / 2)
+        cr.arc(r, height - r, r, math.pi / 2, math.pi)
+        cr.arc(r, r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+        cr.set_source(self._lcd_pattern)
+        cr.fill_preserve()
+        cr.clip()
 
     def _draw(self, _area, cr, width, height):
         mode = self.settings["mode"]
+        if mode in LCD_MODES:
+            self._lcd(cr, width, height)
+            pad = max(3.0, min(width, height) * 0.03)
+            cr.translate(pad, pad)
+            width, height = width - 2 * pad, height - 2 * pad
         if mode == "wave":
             self._draw_wave(cr, width, height)
+        elif mode == "scope":
+            self._draw_wave(cr, width, height, mirrored=True)
+        elif mode == "classic":
+            self._draw_classic(cr, width, height)
         elif mode == "radial":
             self._draw_radial(cr, width, height)
         else:
@@ -321,7 +390,7 @@ class VisualizerPane(Gtk.Box):
         if not self.settings["peaks"]:
             return
         cap = max(1.5, min(3.0, height / 80))
-        cr.set_source_rgb(*_rgb(self._palette().get("LIGHT", "#e0def4")))
+        cr.set_source_rgb(*self._peak_rgb())
         for i, pk in enumerate(peaks):
             if pk <= 0.01:
                 continue
@@ -333,11 +402,47 @@ class VisualizerPane(Gtk.Box):
                 cr.rectangle(x, height - pk * height - cap, bw, cap)
         cr.fill()
 
-    def _draw_wave(self, cr, width, height):
+    def _draw_classic(self, cr, width, height):
+        """Segmented LED bars: the ramp is fixed to the screen, so a bar's
+        top segment shows how loud it is; peak caps hang, then fall."""
+        levels, peaks = self.smoother.levels, self.smoother.peaks
+        n = len(levels)
+        if n == 0 or width <= 0 or height <= 0:
+            return
+        gap = max(1.0, width / n * 0.18)
+        bw = (width - gap * (n - 1)) / n
+        segs = int(max(8, min(48, height // 6)))
+        pitch = height / segs
+        seg_h = max(1.0, pitch * 0.72)
+        for i, lv in enumerate(levels):
+            x = i * (bw + gap)
+            for k in range(int(round(lv * segs))):
+                cr.rectangle(x, height - (k + 1) * pitch + (pitch - seg_h), bw, seg_h)
+        self._source(cr, height)
+        cr.fill()
+        if not self.settings["peaks"]:
+            return
+        cr.set_source_rgb(*self._peak_rgb())
+        cap = max(1.0, seg_h * 0.5)
+        for i, pk in enumerate(peaks):
+            if pk <= 0.01:
+                continue
+            k = min(segs - 1, int(pk * segs))
+            cr.rectangle(i * (bw + gap), height - (k + 1) * pitch + (pitch - seg_h), bw, cap)
+        cr.fill()
+
+    def _draw_wave(self, cr, width, height, mirrored=False):
         samples = self.tap.latest(WAVE_SIZE)
         k = 10 ** (self.settings["gain"] / 20.0)
         mid = height / 2
         step = width / max(1, len(samples) - 1)
+        if mirrored:
+            # Faint center line, like the scope's resting trace.
+            cr.set_source_rgba(*self._peak_rgb(), 0.15)
+            cr.set_line_width(1.0)
+            cr.move_to(0, mid)
+            cr.line_to(width, mid)
+            cr.stroke()
         cr.set_line_width(max(1.5, height / 120))
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         for i, s in enumerate(samples):
@@ -346,7 +451,7 @@ class VisualizerPane(Gtk.Box):
                 cr.move_to(0, y)
             else:
                 cr.line_to(i * step, y)
-        self._source(cr, height)
+        self._source(cr, height, mirrored=mirrored)
         cr.stroke()
 
     def _draw_radial(self, cr, width, height):
@@ -369,7 +474,7 @@ class VisualizerPane(Gtk.Box):
                 cr.line_to(cx + r1 * math.cos(a), cy + r1 * math.sin(a))
         cr.stroke()
         if self.settings["peaks"]:
-            cr.set_source_rgb(*_rgb(self._palette().get("LIGHT", "#e0def4")))
+            cr.set_source_rgb(*self._peak_rgb())
             for i, pk in enumerate(peaks):
                 if pk <= 0.01:
                     continue
