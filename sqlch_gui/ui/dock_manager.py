@@ -15,7 +15,8 @@ NP_TOP = 48
 
 
 class DockManager:
-    def __init__(self, np_win, panels, nav, on_shown, on_hidden, titles=None):
+    def __init__(self, np_win, panels, nav, on_shown, on_hidden, titles=None,
+                 expandable=()):
         self.np = np_win
         self.nav = nav
         self._on_shown = on_shown
@@ -26,7 +27,8 @@ class DockManager:
         self.state = dock_state.load(names=self.names)
         self.windows = {
             n: DockedWindow(self, n, self.titles[n],
-                            None if n in self._factories else panels[n])
+                            None if n in self._factories else panels[n],
+                            expandable=n in expandable, scroll=n not in expandable)
             for n in self.names
         }
         self._last_np = None
@@ -83,6 +85,31 @@ class DockManager:
     def _open_names(self):
         return [n for n in self.names if self.state[n]["open"]]
 
+    def _docked_names(self):
+        """Open windows in their normal view: the ones that magnet and pack."""
+        return [n for n in self._open_names() if self.windows[n].view == "normal"]
+
+    def _view_rect(self, name):
+        """Card rect for a maximized or fullscreen window, or None."""
+        view = self.windows[name].view
+        if view == "max":
+            area = self.np.area_size()
+            return dock.Rect(0, 0, *area) if area else None
+        if view == "full":
+            mon = self._np_monitor()
+            if mon is None:
+                return None
+            g = mon.get_geometry()
+            return dock.Rect(0, 0, g.width, g.height)
+        return None
+
+    def set_view(self, name, view):
+        win = self.windows[name]
+        if view == win.view or not self.state[name]["open"]:
+            return
+        win.apply_view(view)
+        self.relayout()
+
     def _slot_rects(self, np):
         """Target rect for every open window."""
         # Windows keep NP's expanded height while NP is collapsed.
@@ -111,7 +138,7 @@ class DockManager:
             return
         self._last_np = np
         for n, r in self._slot_rects(np).items():
-            self.windows[n].place(r)
+            self.windows[n].place(self._view_rect(n) or r)
 
     def _on_np_map(self, _w):
         self._on_np_changed()
@@ -194,6 +221,8 @@ class DockManager:
             self._fade_in(name)
         else:
             def closed():
+                if win.view != "normal":
+                    win.apply_view("normal")
                 self._call_hook(self._on_hidden, name, "on_hidden")
                 self.relayout()   # free the dock slot once the fade is done
             win.fade_out(closed)
@@ -235,14 +264,18 @@ class DockManager:
     def _others(self, name):
         np = self.np_rect()
         return ([np] if np is not None else []) + [
-            self.windows[n].rect for n in self._open_names() if n != name]
+            self.windows[n].rect for n in self._docked_names() if n != name]
 
     def drag_started(self, name):
+        if self.windows[name].view != "normal":
+            return
         self._held[name] = dock.held_at(self.windows[name].rect, self._others(name))
 
     def magnet_for(self, name, candidate):
         """Live-snapped, clamped rect for a window being dragged; flashes the
         window when an axis newly clicks into place."""
+        if self.windows[name].view != "normal":
+            return self.windows[name].rect   # expanded windows don't move
         rect, self._held[name], clicked = dock.magnet(
             candidate, self._others(name), self._held.get(name, dock.Magnet(None, None)))
         if clicked:
@@ -252,10 +285,10 @@ class DockManager:
     def commit_drag(self, name, rect):
         self._held.pop(name, None)
         np = self.np_rect()
-        if np is None:
+        if np is None or self.windows[name].view != "normal":
             return
         snapped = self.clamp(rect, self.windows[name])
-        rects = {n: self.windows[n].rect for n in self._open_names()}
+        rects = {n: self.windows[n].rect for n in self._docked_names()}
         rects[name] = snapped
         attached = dock.attached_to(np, rects)
         if name in attached:

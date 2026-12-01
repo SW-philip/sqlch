@@ -487,6 +487,31 @@ def _build_css(colors: dict) -> str:
     .popup-window.dock-flash {{
         box-shadow: 0 0 0 2px {score}, 0 0 12px 2px rgba({root_rgb}, 0.7), {shell_shadow};
     }}
+    .popup-window.dock-max {{
+        border-radius: 12px;
+    }}
+    .popup-window.dock-full {{
+        border-radius: 0;
+        box-shadow: none;
+        background-image: none;
+    }}
+    .vis-canvas {{
+        margin: 4px 10px 10px 10px;
+    }}
+    .dock-full .vis-canvas {{
+        margin: 24px;
+    }}
+    .vis-settings {{
+        padding: 8px 10px 10px 10px;
+        border-top: {hairline};
+    }}
+    .vis-label {{
+        font-family: {mono};
+        font-size: {small};
+        font-weight: 700;
+        letter-spacing: 0.3em;
+        color: {rest};
+    }}
     .sq-plate {{
         padding: 6px 4px 8px 4px;
     }}

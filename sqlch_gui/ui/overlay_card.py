@@ -50,6 +50,7 @@ class OverlayCard:
         # may move the card.
         self._dragging = False
         self._flash_id = 0
+        self.shown = True
 
         self.fixed = Gtk.Fixed()
         window.set_child(self.fixed)
@@ -84,13 +85,21 @@ class OverlayCard:
             self.card.set_size_request(rect.w, rect.h)
         self._apply_input_region()
 
+    def set_shown(self, shown: bool):
+        """Hide the card without unmapping the surface: Pinnacle drops the
+        client when a layer surface is destroyed and recreated, which is
+        what unmapping and remapping a layer-shell window does."""
+        self.shown = shown
+        self.card.set_visible(shown)
+        self._apply_input_region()
+
     def _apply_input_region(self):
         surface = self.window.get_surface()
         if surface is None:
             return
         r = self.rect
-        # An unplaced overlay must stay click-through, never full-output.
-        if r.w <= 0 or r.h <= 0:
+        # An unplaced or hidden overlay must stay click-through, never full-output.
+        if not self.shown or r.w <= 0 or r.h <= 0:
             surface.set_input_region(cairo.Region())
         else:
             surface.set_input_region(
