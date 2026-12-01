@@ -214,9 +214,33 @@ class TestVisualizerPane(unittest.TestCase):
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 200, 100)
         cr = cairo.Context(surf)
         self.pane.smoother.update(np.linspace(0, 1, self.pane.settings["bars"]))
-        for mode, _label in self.v.MODES:
-            self.pane.settings["mode"] = mode
-            self.pane._draw(None, cr, 200, 100)
+        for color, _c in self.v.COLORS:
+            for mode, _label in self.v.MODES:
+                self.pane.settings.update(mode=mode, color=color)
+                cr.save()
+                self.pane._draw(None, cr, 200, 100)
+                cr.restore()
+
+    def test_classic_lights_segments_on_a_dark_screen(self):
+        import cairo
+        surf = cairo.ImageSurface(cairo.FORMAT_RGB24, 200, 120)
+        cr = cairo.Context(surf)
+        self.pane.settings.update(mode="classic", color="classic", bars=8, peaks=False)
+        self.pane.smoother.resize(8)
+        self.pane.smoother.update(np.ones(8))
+        self.pane.smoother.update(np.ones(8))
+        self.pane._draw(None, cr, 200, 120)
+        surf.flush()
+        data = surf.get_data()
+        stride = surf.get_stride()
+
+        def px(x, y):
+            b, g, r = data[y * stride + 4 * x: y * stride + 4 * x + 3]
+            return r, g, b
+        r, g, b = px(12, 114)           # bottom segment of the first bar: green
+        self.assertGreater(g, 150)
+        self.assertLess(r, 120)
+        self.assertLess(max(px(0, 60)), 40)   # LCD edge stays dark
 
     def test_settings_button_offered_to_header(self):
         self.assertIn(self.pane.settings_btn, self.pane.header_widgets())
