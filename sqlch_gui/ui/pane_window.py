@@ -90,7 +90,30 @@ class PaneWindow(Gtk.Window):
         for w in getattr(panel, "header_widgets", lambda: ())():
             self._extras.append(w)
 
-    # --- closing: hide, never destroy (the manager keeps the window) ---
+    def release_panel(self):
+        """Detach the panel and its header widgets so the next window can take
+        them; this window is about to be destroyed."""
+        panel = self.panel
+        if panel is None:
+            return None
+        if self.view != "normal":
+            on_view = getattr(panel, "on_view", None)
+            if on_view is not None:
+                on_view("normal")
+        while (w := self._extras.get_first_child()) is not None:
+            self._extras.remove(w)
+        if isinstance(self._body, Gtk.ScrolledWindow):
+            # A non-scrollable child sits inside an automatic Gtk.Viewport.
+            parent = panel.get_parent()
+            if isinstance(parent, Gtk.Viewport):
+                parent.set_child(None)
+            self._body.set_child(None)
+        else:
+            self._body.remove(panel)
+        self.panel = None
+        return panel
+
+    # --- closing goes through the manager, which records it and destroys us ---
 
     def _on_close_request(self, _w):
         self.manager.hide(self.name)

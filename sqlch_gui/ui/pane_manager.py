@@ -24,6 +24,7 @@ class PaneManager:
         self._expandable = set(expandable)
         self.state = dock_state.load(state_path, names=self.names)
         self.windows = {}
+        self._saved_done = False
         player.now_playing.set_collapsed(self.state["np_collapsed"])
         for n in self.names:
             nav.set_open(n, self.state[n]["open"])
@@ -33,7 +34,7 @@ class PaneManager:
 
     def panel(self, name):
         win = self.windows.get(name)
-        return win.panel if win is not None else None
+        return win.panel if win is not None else self._ready.get(name)
 
     def _window(self, name):
         win = self.windows.get(name)
@@ -68,20 +69,26 @@ class PaneManager:
         self._save()
 
     def hide(self, name):
-        win = self.windows.get(name)
+        # Destroy rather than unmap: Pinnacle panics applying window rules to
+        # a remapped toplevel (rules.rs !is_initial_configure_sent). The panel
+        # outlives the window and goes into the next one.
+        win = self.windows.pop(name, None)
         if win is not None:
-            if win.view != "normal":
-                win.set_view("normal")
-            win.set_visible(False)
+            self._ready[name] = win.release_panel()
+            win.destroy()
         self.state[name]["open"] = False
         self.nav.set_open(name, False)
         self._call_hook(self._on_hidden, name, "on_hidden")
         self._save()
 
     def show_saved(self):
+        if self._saved_done:
+            return False
+        self._saved_done = True
         for n in self.names:
             if self.state[n]["open"]:
                 self._show(n)
+        return False
 
     def toggle_collapsed(self):
         self.state["np_collapsed"] = not self.state["np_collapsed"]
