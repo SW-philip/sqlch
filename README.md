@@ -412,7 +412,11 @@ nix develop -c sh -c 'LD_PRELOAD=$GTK4_LAYER_SHELL python -m pytest tests'
 ```
 
 Use pytest: `unittest` skips the function-style tests without saying so. The
-GUI tests need a running graphical session.
+GUI tests need a Wayland display, and `tests/conftest.py` refuses a live one
+(creating and destroying windows at test speed has crashed Pinnacle): run them
+under a headless compositor such as `weston --backend=headless` with
+`SQLCH_TEST_HEADLESS=1` set. `SQLCH_TEST_ALLOW_LIVE=1` overrides the guard and
+runs them on your session anyway.
 
 ## Notes on development
 
