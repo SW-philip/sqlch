@@ -8,6 +8,13 @@ from .. import palette
 _css_provider: Gtk.CssProvider | None = None
 
 
+def grip() -> Gtk.Label:
+    """Subtle drag-handle glyph; styled by .dock-grip."""
+    lbl = Gtk.Label(label="⋮⋮")
+    lbl.add_css_class("dock-grip")
+    return lbl
+
+
 def _hex_to_rgb(hex_val: str) -> str:
     """Convert '#rrggbb' (or '#rgb') into a bare 'r, g, b' triple for rgba() strings."""
     h = hex_val.lstrip('#')
