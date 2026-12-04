@@ -95,11 +95,6 @@ class PaneManager:
         self.player.now_playing.set_collapsed(self.state["np_collapsed"])
         self._save()
 
-    def set_view(self, name, view):
-        win = self.windows.get(name)
-        if win is not None:
-            win.set_view(view)
-
     def shutdown(self):
         for win in self.windows.values():
             win.destroy()

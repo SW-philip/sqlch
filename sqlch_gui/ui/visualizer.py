@@ -128,7 +128,7 @@ class VisualizerPane(Gtk.Box):
         self.connect("map", lambda _w: self.on_shown())
         self.connect("unmap", lambda _w: self.on_hidden())
 
-    # --- header integration (DockedWindow puts these in its handle) ---
+    # --- header integration (PaneWindow puts these in its handle) ---
 
     def header_widgets(self):
         return (self.settings_btn,)
