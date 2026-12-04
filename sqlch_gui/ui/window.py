@@ -63,13 +63,14 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         )
         self.now_playing.connect("nav-toggled", lambda _p, name: self.panes.toggle(name))
 
-        # Double-click on the nameplate collapses. Capture phase and unclaimed,
-        # so the WindowHandle's own move gesture still sees the press.
-        dbl = Gtk.GestureClick()
-        dbl.set_button(Gdk.BUTTON_PRIMARY)
-        dbl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        dbl.connect("pressed", lambda _g, n, _x, _y: n == 2 and self.panes.toggle_collapsed())
-        self.now_playing.header.nameplate_row.add_controller(dbl)
+        # Double-click on the nameplate collapses. Capture phase: a single
+        # press stays unclaimed so the WindowHandle can still start a move;
+        # the second press is claimed so the handle doesn't also maximize.
+        self._collapse_click = Gtk.GestureClick()
+        self._collapse_click.set_button(Gdk.BUTTON_PRIMARY)
+        self._collapse_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        self._collapse_click.connect("pressed", self._on_nameplate_pressed)
+        self.now_playing.header.nameplate_row.add_controller(self._collapse_click)
 
         # Unmap/remap (minimize, output hotplug) must not reopen panes the
         # user closed since startup, so restore only on the first map.
@@ -89,6 +90,11 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
 
         # Connect focus destruction patterns
         self.connect("close-request", self.on_close_request)
+
+    def _on_nameplate_pressed(self, gesture, n_press, _x, _y):
+        if n_press == 2:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.panes.toggle_collapsed()
 
     def _on_first_map(self, _w):
         self.disconnect(self._map_handler)

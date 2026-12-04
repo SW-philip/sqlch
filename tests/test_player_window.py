@@ -53,6 +53,17 @@ class TestPlayerWindow(unittest.TestCase):
         for name in ("radio", "playlist", "visualizer", "accounts"):
             self.assertIn(name, win.panes.names)
 
+    def test_nameplate_double_click_claims_and_collapses(self):
+        g = self.win._collapse_click
+        states = []
+        g.set_state = states.append
+        with mock.patch.object(self.win.panes, "toggle_collapsed") as collapse:
+            g.emit("pressed", 1, 0.0, 0.0)
+            self.assertEqual((collapse.call_count, states), (0, []))   # drag stays free
+            g.emit("pressed", 2, 0.0, 0.0)
+        collapse.assert_called_once_with()
+        self.assertEqual(states, [Gtk.EventSequenceState.CLAIMED])
+
     def test_toggle_pane(self):
         panes = self.win.panes
         panes.toggle("playlist")
