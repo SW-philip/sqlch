@@ -1,5 +1,5 @@
 """Radio source pane: the station Library and worldwide Discover as two pills
-inside one docked window. Each keeps its own search/filter and favorites."""
+inside one pane window. Each keeps its own search/filter and favorites."""
 
 from gi.repository import Gtk
 

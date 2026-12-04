@@ -408,7 +408,7 @@ MusicBrainz enrichment requires no credentials.
 ## Tests
 
 ```bash
-nix develop -c sh -c 'LD_PRELOAD=$GTK4_LAYER_SHELL python -m pytest tests'
+nix develop -c python -m pytest tests
 ```
 
 Use pytest: `unittest` skips the function-style tests without saying so. The
