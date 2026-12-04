@@ -4,8 +4,8 @@
 radio, podcasts, YouTube, Spotify, Jellyfin, and your local music and
 video, all behind a single background daemon. Three interchangeable
 frontends sit on top of it: a **CLI**, a **Textual TUI**, and
-**sqlch-gui**, a GTK4 Wayland layer-shell widget with a docked pane per
-source. It's designed to sit comfortably in Unix pipelines, window manager
+**sqlch-gui**, a GTK4 Wayland app with a separate window per
+pane. It's designed to sit comfortably in Unix pipelines, window manager
 setups, and declarative systems (especially NixOS), while remaining usable
 as a standalone Python application.
 
@@ -34,7 +34,7 @@ in as a *source*.
 - A **CLI-first** radio orchestrator — status, play, pause, stop, search, preview
 - A **daemon + IPC** architecture — a long-running process owns playback state; the CLI, TUI, and GUI all talk to it over a Unix socket
 - A **local station library** — stations are saved, tagged, favorited, and tracked with play history
-- A **GTK4 desktop widget** (`sqlch-gui`) — a Winamp-style Wayland layer-shell popup with a persistent Now Playing card and docked, draggable panes, themed live from a palette file
+- A **GTK4 desktop widget** (`sqlch-gui`) — a Winamp-style Wayland player window with a persistent Now Playing card and a separate window per pane (snapping and docking are left to the compositor, e.g. Pinnacle snap groups), themed live from a palette file
 - **Radio timeshift** — a rolling one-hour seekable buffer on live streams
 - A **queue** — drag stations and tracks from any source into the Playlist pane (or use *Add to queue* / *Play next* in a row's menu); finished items advance to the next entry or the next item in the list you started from, and a RADIO / MEDIA toggle decides what next/prev and your media keys walk
 - **Stream recording** — bit-perfect capture of the raw stream via mpv, remuxed losslessly (no re-encode) into a tagged file per station
@@ -109,19 +109,20 @@ sqlch/
 │   └── video.py         # Local video folder
 └── tui/        # Textual-based interface (optional)
 
-sqlch_gui/      # GTK4 layer-shell desktop widget (separate frontend, same daemon)
+sqlch_gui/      # GTK4 desktop app (separate frontend, same daemon)
 ├── __main__.py          # Gtk.Application entry point
 ├── daemon.py            # IPC client (mirrors sqlch.core.client)
 ├── palette.py           # Loads palette.sh into a color dict for theming
 ├── metadata.py          # Track metadata + cover art for the Now Playing card
 └── ui/
-    ├── window.py         # Popup window, layer-shell setup, drag-open drawer
+    ├── window.py         # Player window and daemon loop
     ├── now_playing.py    # Now Playing card: cover art, controls, volume
     ├── station_list.py   # Library panel: favorites, search, station rows
     ├── radio_pane.py     # Radio pane with Library and Discover pills
     ├── source_pane.py    # Generic pane for any registered source
     ├── playlist_pane.py  # Queue pane: RADIO/MEDIA toggle, drag in and reorder
-    ├── dock_manager.py   # Docked, draggable pane windows
+    ├── pane_manager.py   # Opens and closes the per-pane windows
+    ├── pane_window.py    # Plain window hosting one pane
     ├── discover.py       # RadioBrowser search panel
     ├── controls.py       # Nav buttons, volume meter, record bubble
     ├── banner.py         # Section headers and tag chips
@@ -184,7 +185,7 @@ sqlch.gui.palettePath = "/path/to/palette.sh";  # optional, see below
 This installs `sqlch-gui` (launch) and `sqlch-gui-toggle` (spawn-or-kill,
 meant for a keybind or launcher) plus an XDG desktop entry. It's not part
 of `packages.default` — it's a home-manager-only module, since it needs
-GTK4, `gtk4-layer-shell`, and PyGObject wired up at the session level
+GTK4 and PyGObject wired up at the session level
 rather than a portable binary.
 
 ### Python (development / virtualenv)
@@ -203,7 +204,7 @@ the CLI work without them. Recording additionally requires `ffmpeg` on
 `PATH`.
 
 `pip install -e .` installs the CLI/TUI/daemon only — `sqlch_gui` needs
-GTK4, `gtk4-layer-shell`, and PyGObject available to the interpreter
+GTK4 and PyGObject available to the interpreter
 (the Nix home-manager module handles this; a plain virtualenv does not).
 
 ---
@@ -311,12 +312,11 @@ sqlch-gui           # launch
 sqlch-gui-toggle    # launch if not running, otherwise kill (for a keybind)
 ```
 
-`sqlch-gui` is a small popup anchored to a screen edge via
-`gtk4-layer-shell`. The Now Playing card — cover art, station/track info,
+`sqlch-gui` is a small player window. The Now Playing card — cover art, station/track info,
 codec/bitrate/buffer pills, play/stop, volume, the record toggle, and a
 progress or timeshift bar — is always visible. Radio (Library with a
 pinned Favorites section, plus Discover) and every configured source open
-as docked panes that can be pulled free and moved. It drives the same daemon as
+as separate windows; the compositor handles snapping and docking. It drives the same daemon as
 the CLI, so playback started from the CLI shows up in the GUI and vice
 versa. Station rows in the Library panel periodically probe their ICY
 StreamTitle in the background, so a row can show what's currently
