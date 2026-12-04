@@ -57,10 +57,14 @@ class TestPlayerWindow(unittest.TestCase):
         panes = self.win.panes
         panes.toggle("playlist")
         _drain()
-        self.assertTrue(panes.windows["playlist"].get_visible())
+        win = panes.windows["playlist"]
+        self.assertTrue(win.get_visible())
         panes.toggle("playlist")
         _drain()
-        self.assertFalse(panes.windows["playlist"].get_visible())
+        self.assertNotIn("playlist", panes.windows)
+        self.assertFalse(win.get_visible())
+        panes.toggle("playlist")
+        _drain()
         panes.shutdown()
         self.assertEqual(panes.windows, {})
 
