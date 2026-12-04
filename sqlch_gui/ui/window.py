@@ -43,7 +43,11 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         self.card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self.card.add_css_class("popup-window")
         self.card.append(self.now_playing)
-        self.set_child(self.card)
+        # Any part of the card that isn't a control drags the window: children
+        # that take presses (buttons, tabs, sliders) win over the handle.
+        self.drag = Gtk.WindowHandle()
+        self.drag.set_child(self.card)
+        self.set_child(self.drag)
 
         panels = {"radio": self.radio, "playlist": lambda: PlaylistPane(self),
                   "visualizer": VisualizerPane,

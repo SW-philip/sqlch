@@ -79,6 +79,10 @@ class TestPlayerWindow(unittest.TestCase):
         panes.shutdown()
         self.assertEqual(panes.windows, {})
 
+    def test_card_is_inside_a_drag_handle(self):
+        self.assertIsInstance(self.win.get_child(), Gtk.WindowHandle)
+        self.assertIs(self.win.get_child().get_child(), self.win.card)
+
     def test_show_saved_runs_on_first_map_only(self):
         # Called directly: a real hide/present remap races Pinnacle's window
         # rules (rules.rs "!is_initial_configure_sent" panic).
