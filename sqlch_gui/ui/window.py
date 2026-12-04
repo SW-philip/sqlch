@@ -1,11 +1,10 @@
-"""Now Playing: a transparent output-sized layer-shell overlay whose card is
-dragged by the nameplate strip (see overlay_card.py)."""
+"""Now Playing: a plain borderless toplevel, moved by its nameplate strip.
+The panes are separate toplevels owned by PaneManager."""
 
 import threading
 import gi
 gi.require_version('Gtk', '4.0')
-gi.require_version('Gtk4LayerShell', '1.0')
-from gi.repository import Gtk, GLib, Gio, Gtk4LayerShell
+from gi.repository import Gdk, Gtk, GLib, Gio
 
 from .. import daemon, palette
 from .common import load_custom_css
@@ -17,62 +16,24 @@ from .radio_pane import RadioPane
 from .accounts_pane import AccountsPane
 from .playlist_pane import PlaylistPane
 from .visualizer import VisualizerPane
-from .dock_manager import DockManager
-from .overlay_card import OverlayCard
+from .pane_manager import PaneManager
 from .source_pane import SourcePane
 from sqlch.sources import REGISTRY as SOURCES, safe_available
-
-
-class _SizeWatch(Gtk.Widget):
-    """Single-child passthrough that reports allocation changes. Gtk.Fixed
-    sizes the card from its content and nothing else signals that, and a
-    Gtk.Box's size_allocate vfunc is bypassed by its layout manager."""
-
-    def __init__(self, child: Gtk.Widget, on_resize):
-        super().__init__()
-        self._child = child
-        self._on_resize = on_resize
-        self._size = (0, 0)
-        child.set_parent(self)
-
-    def do_measure(self, orientation, for_size):
-        return self._child.measure(orientation, for_size)
-
-    def do_size_allocate(self, width, height, baseline):
-        self._child.allocate(width, height, baseline, None)
-        if (width, height) != self._size:
-            self._size = (width, height)
-            # Never re-place the card from inside an allocation.
-            GLib.idle_add(self._on_resize)
-
-    def do_dispose(self):
-        if self._child is not None:
-            self._child.unparent()
-            self._child = None
-        Gtk.Widget.do_dispose(self)
 
 
 class SqlchPopupWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app)
-        self.set_title("sqlch-gui")
+        # The title is how the compositor tells the player from the panes.
+        self.set_title("sqlch-gui player")
         self.set_decorated(False)
+        # Fixed card: double-clicking the nameplate must collapse, not maximize.
+        self.set_resizable(False)
         self.add_css_class("dock-overlay")
         self._missed_polls = 0
 
         # Inject theme constants
         load_custom_css()
-
-        Gtk4LayerShell.init_for_window(self)
-        Gtk4LayerShell.set_layer(self, Gtk4LayerShell.Layer.TOP)
-        Gtk4LayerShell.set_namespace(self, "sqlch-gui")
-        for edge in (Gtk4LayerShell.Edge.TOP, Gtk4LayerShell.Edge.LEFT,
-                     Gtk4LayerShell.Edge.RIGHT, Gtk4LayerShell.Edge.BOTTOM):
-            Gtk4LayerShell.set_anchor(self, edge, True)
-        # Same exclusive zone as the docked overlays, so all of them share
-        # one coordinate space.
-        Gtk4LayerShell.set_exclusive_zone(self, 0)
-        Gtk4LayerShell.set_keyboard_mode(self, Gtk4LayerShell.KeyboardMode.ON_DEMAND)
 
         self.now_playing = NowPlayingPanel(self)
         self.station_list = StationListPanel(self)
@@ -81,19 +42,8 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
 
         self.card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self.card.add_css_class("popup-window")
-        self.card.append(_SizeWatch(self.now_playing, self._card_resized))
-        # Hidden until DockManager first places it; the Fixed would
-        # otherwise paint it at the overlay's top-left corner.
-        self.card.set_opacity(0.0)
-
-        self.overlay = OverlayCard(
-            self, self.card, self.now_playing.header.nameplate_row,
-            on_drag=lambda r: self.docks.np_drag(r),
-            on_drop=lambda r: self.docks.np_drop(r),
-            on_drag_start=lambda: self.docks.np_drag_started(),
-            on_double_click=lambda: self.docks.toggle_np_collapsed(),
-            exclude=(self.now_playing.nav_column,),
-            sized=False)
+        self.card.append(self.now_playing)
+        self.set_child(self.card)
 
         panels = {"radio": self.radio, "playlist": lambda: PlaylistPane(self),
                   "visualizer": VisualizerPane,
@@ -104,15 +54,26 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
             titles[name] = src.TITLE
         self._set_nav_sources()
 
-        self.docks = DockManager(
-            self, panels=panels, titles=titles,
+        self.panes = PaneManager(
+            app, self, panels=panels, titles=titles,
             nav=self.now_playing.nav_column,
             on_shown={"radio": self.radio.on_shown},
             on_hidden={"radio": self.radio.on_hidden},
             expandable=("visualizer",),
         )
-        self.now_playing.connect("nav-toggled", lambda _p, name: self.docks.toggle(name))
-        self.connect("map", lambda _w: GLib.idle_add(self.docks.show_saved))
+        self.now_playing.connect("nav-toggled", lambda _p, name: self.panes.toggle(name))
+
+        # Double-click on the nameplate collapses. Capture phase and unclaimed,
+        # so the WindowHandle's own move gesture still sees the press.
+        dbl = Gtk.GestureClick()
+        dbl.set_button(Gdk.BUTTON_PRIMARY)
+        dbl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        dbl.connect("pressed", lambda _g, n, _x, _y: n == 2 and self.panes.toggle_collapsed())
+        self.now_playing.header.nameplate_row.add_controller(dbl)
+
+        # Unmap/remap (minimize, output hotplug) must not reopen panes the
+        # user closed since startup, so restore only on the first map.
+        self._map_handler = self.connect("map", self._on_first_map)
 
         # Runtime environment loops initialization parameters
         self._keep_running = True
@@ -129,6 +90,10 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         # Connect focus destruction patterns
         self.connect("close-request", self.on_close_request)
 
+    def _on_first_map(self, _w):
+        self.disconnect(self._map_handler)
+        GLib.idle_add(self.panes.show_saved)
+
     def _set_nav_sources(self):
         self.now_playing.nav_column.set_sources([
             {"name": n, "label": s.LABEL, "available": safe_available(s), "hint": s.HINT}
@@ -138,30 +103,9 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
     def accounts_changed(self):
         self._set_nav_sources()
         for name in SOURCES:
-            panel = self.docks.windows[name].panel
+            panel = self.panes.panel(name)
             if panel is not None:
                 panel.reset()
-
-    # --- card geometry (positioning policy lives in DockManager) ---
-
-    def area_size(self):
-        w, h = self.get_width(), self.get_height()
-        return (w, h) if w > 0 and h > 0 else None
-
-    def card_size(self):
-        # Gtk.Fixed allocates children at their minimum size.
-        minimum, _natural = self.card.get_preferred_size()
-        if minimum.width <= 0 or minimum.height <= 0:
-            return None
-        return minimum.width, minimum.height
-
-    def place_card(self, rect):
-        self.overlay.place(rect)
-        self.card.set_opacity(1.0)
-
-    def _card_resized(self):
-        self.docks.np_changed()
-        return False
 
     def trigger_library_refresh(self):
         self.station_list.refresh()
@@ -178,14 +122,14 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         load_custom_css()
         self.station_list.refresh()  # group headers bake palette hex into markup
         self.now_playing.vol_meter.queue_draw()  # volume ramp re-reads palette on next draw
-        vis = self.docks.windows["visualizer"].panel
+        vis = self.panes.panel("visualizer")
         if vis is not None:
             vis.reload_palette()
         return False
 
     def on_close_request(self, win):
         self._keep_running = False
-        self.docks.shutdown()
+        self.panes.shutdown()
 
     def _daemon_monitor_loop(self):
         import time

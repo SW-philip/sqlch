@@ -22,8 +22,10 @@ class TestHeader(unittest.TestCase):
     def test_nameplate_strip_carries_the_grip(self):
         h = _header()
         row = h.nameplate_row
-        self.assertIs(row.get_parent(), h)
-        self.assertIs(h.get_first_child(), row)
+        handle = row.get_parent()
+        self.assertIsInstance(handle, Gtk.WindowHandle)
+        self.assertIs(handle, h.nameplate_handle)
+        self.assertIs(h.get_first_child(), handle)
         first = row.get_first_child()
         self.assertTrue(first.has_css_class("sq-nameplate"))
         self.assertTrue(first.get_next_sibling().has_css_class("dock-grip"))
