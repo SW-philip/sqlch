@@ -61,6 +61,27 @@ class TestPaneWindow(unittest.TestCase):
         w = self.make(panel=p)
         self.assertIs(p.btn.get_ancestor(Gtk.Box), w._extras)
 
+    def test_release_panel_detaches_panel_and_header_widgets(self):
+        for scroll in (True, False):
+            p = FakePanel()
+            w = self.make(panel=p, scroll=scroll)
+            self.assertIs(w.release_panel(), p)
+            self.assertIsNone(w.panel)
+            self.assertIsNone(p.get_parent())
+            self.assertIsNone(p.btn.get_parent())
+            self.assertIsNone(w._extras.get_first_child())
+            # A second window can take the same panel.
+            w2 = self.make(panel=p, scroll=scroll)
+            self.assertIs(p.get_ancestor(PaneWindow), w2)
+            self.assertIs(p.btn.get_parent(), w2._extras)
+
+    def test_release_panel_resets_a_full_view(self):
+        p = FakePanel()
+        w = self.make(panel=p, expandable=True)
+        w.is_fullscreen = lambda: True
+        w.release_panel()
+        self.assertEqual(p.views, ["normal"])
+
     def test_set_panel_after_creation(self):
         w = self.make()
         p = FakePanel()

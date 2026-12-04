@@ -76,18 +76,59 @@ class TestPaneManager(unittest.TestCase):
         self.assertEqual(self.shown, ["radio"])
         self.assertTrue(m.state["radio"]["open"])
 
-    def test_toggle_again_hides_but_keeps_the_window(self):
+    def test_toggle_again_destroys_the_window_and_keeps_the_panel(self):
+        # Never remap a window: Pinnacle panics re-ruling a remapped toplevel.
         m = self.make()
         m.toggle("radio")
         win = m.windows["radio"]
+        panel = win.panel
         m.toggle("radio")
-        self.assertIs(m.windows["radio"], win)
-        self.assertFalse(win.get_visible())
+        self.assertNotIn("radio", m.windows)
+        self.assertIsNone(win.get_application())
         self.assertFalse(self.nav.open["radio"])
         self.assertEqual(self.hidden, ["radio"])
         m.toggle("radio")
+        self.assertIsNot(m.windows["radio"], win)
+        self.assertIs(m.windows["radio"].panel, panel)
+        self.assertTrue(m.windows["radio"].get_visible())
         self.assertEqual(self.built, ["radio"])       # not rebuilt
         self.assertEqual(self.shown, ["radio", "radio"])
+
+    def test_hidden_panel_is_still_reachable(self):
+        m = self.make()
+        m.toggle("playlist")
+        panel = m.panel("playlist")
+        m.toggle("playlist")
+        self.assertIs(m.panel("playlist"), panel)
+
+    def test_header_widgets_are_not_duplicated_across_hide_show(self):
+        btn = Gtk.Button()
+
+        class Panel(Gtk.Box):
+            def header_widgets(self):
+                return (btn,)
+
+        self.nav = FakeNav()
+        self.player = FakePlayer()
+        m = PaneManager(None, self.player, panels={"radio": Panel}, nav=self.nav,
+                        on_shown={}, on_hidden={}, state_path=self.path)
+        for _ in range(2):
+            m.toggle("radio")
+            m.toggle("radio")
+        m.toggle("radio")
+        extras = m.windows["radio"]._extras
+        self.assertIs(btn.get_parent(), extras)
+        self.assertIs(extras.get_first_child(), btn)
+        self.assertIsNone(btn.get_next_sibling())
+
+    def test_show_saved_runs_once(self):
+        m = self.make()
+        m.toggle("radio")
+        again = self.make()
+        self.shown.clear()
+        self.assertFalse(again.show_saved())          # safe as an idle callback
+        again.show_saved()
+        self.assertEqual(self.shown, ["radio"])
 
     def test_pane_window_close_goes_through_hide(self):
         m = self.make()
@@ -125,7 +166,10 @@ class TestPaneManager(unittest.TestCase):
         m.toggle("local")
         self.assertEqual(m.windows["local"].get_title(), "sqlch-gui local")
         self.assertTrue(m.windows["local"].expandable)
-        self.assertFalse(m.windows["radio"].expandable if "radio" in m.windows else False)
+        self.assertIsInstance(m.windows["local"]._body, Gtk.Box)   # scroll=False
+        m.toggle("radio")
+        self.assertFalse(m.windows["radio"].expandable)
+        self.assertIsInstance(m.windows["radio"]._body, Gtk.ScrolledWindow)
 
     def test_panel_lookup(self):
         m = self.make()
@@ -140,3 +184,4 @@ class TestPaneManager(unittest.TestCase):
         m.shutdown()
         self.assertEqual(m.windows, {})
         self.assertIsNone(win.get_application())
+        self.assertEqual(self.hidden, [])              # no hide hooks
