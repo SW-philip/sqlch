@@ -9,7 +9,7 @@ from pathlib import Path
 from gi.repository import Gtk, GLib, GdkPixbuf, GObject, Pango
 
 from sqlch.core import progress
-from .. import XDG_CACHE, daemon, metadata
+from .. import XDG_CACHE, daemon, fleet, metadata
 from .controls import VolumeRamp, RecordBubble, NavColumn, SeekBar, TimelineBar
 from .header import Header
 from .toast import Toast
@@ -77,6 +77,17 @@ class NowPlayingPanel(Gtk.Box):
         self.lbl_watched_tag.set_valign(Gtk.Align.END)
         self.lbl_watched_tag.set_visible(False)
         self.cover_overlay.add_overlay(self.lbl_watched_tag)
+
+        # The card is showing another host's playback (window.py feeds it in
+        # when this host is idle); the transport controls then drive that host.
+        self._remote_host = None
+        self.lbl_remote_tag = Gtk.Label()
+        self.lbl_remote_tag.add_css_class("corner-tag")
+        self.lbl_remote_tag.add_css_class("corner-tag-right")
+        self.lbl_remote_tag.set_halign(Gtk.Align.END)
+        self.lbl_remote_tag.set_valign(Gtk.Align.START)
+        self.lbl_remote_tag.set_visible(False)
+        self.cover_overlay.add_overlay(self.lbl_remote_tag)
         # Overlay on the cover (never a child that sizes it), so the card's
         # height does not change when a toast appears.
         self.toast = Toast()
@@ -451,12 +462,21 @@ class NowPlayingPanel(Gtk.Box):
             if item.get("kind") == "video" else None
         self.lbl_watched_tag.set_visible(bool(row and row.get("watched")))
 
+    def set_remote_host(self, host: str | None):
+        self._remote_host = host
+        if host:
+            self.lbl_remote_tag.set_text(f"PLAYING ON {host.upper()}")
+        self.lbl_remote_tag.set_visible(bool(host))
+
+    def _send(self, msg: dict):
+        host = self._remote_host
+        return fleet.send(host, msg) if host else daemon.send(msg)
+
     def _send_async(self, msg: dict):
-        threading.Thread(target=daemon.send, args=(msg,), daemon=True).start()
+        threading.Thread(target=self._send, args=(msg,), daemon=True).start()
 
     def _on_seek_requested(self, _bar, pos: float):
-        threading.Thread(target=daemon.send, args=({"cmd": "seek", "pos": pos},),
-                         daemon=True).start()
+        self._send_async({"cmd": "seek", "pos": pos})
 
     def _async_fetch_cover(self, artist: str, title: str):
         import time
@@ -522,7 +542,9 @@ class NowPlayingPanel(Gtk.Box):
         daemon.send({"cmd": "record", "action": "toggle", "mode": mode})
 
     def on_toggle_play(self, btn):
-        if self._loaded:
+        if self._loaded and self._remote_host:
+            self._send_async({"cmd": "stop"})
+        elif self._loaded:
             daemon.send({"cmd": "stop"})
         else:
             daemon.send({"cmd": "play", "query": "__last__"})
