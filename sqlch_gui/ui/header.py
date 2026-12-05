@@ -8,7 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango
 
-from .overlay_card import grip
+from .common import grip
 
 SNARK = (
     "Daemon's gone quiet.",
@@ -49,14 +49,17 @@ class Header(Gtk.Box):
         self._connected = True
         self._station_markup = ""
 
-        # The nameplate strip is Now Playing's drag handle (OverlayCard).
+        # The nameplate strip is Now Playing's drag handle (a Gtk.WindowHandle).
         nameplate = Gtk.Label(label="SQLCH", xalign=0.0, hexpand=True)
         nameplate.add_css_class("sq-nameplate")
         self.nameplate_row = Gtk.Box()
         self.nameplate_row.add_css_class("sq-nameplate-row")
         self.nameplate_row.append(nameplate)
         self.nameplate_row.append(grip())
-        self.append(self.nameplate_row)
+        # The compositor moves the whole window from here (xdg_toplevel.move).
+        self.nameplate_handle = Gtk.WindowHandle()
+        self.nameplate_handle.set_child(self.nameplate_row)
+        self.append(self.nameplate_handle)
 
         led = Gtk.Box(valign=Gtk.Align.CENTER)
         led.add_css_class("sq-led")

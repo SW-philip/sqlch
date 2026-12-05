@@ -8,7 +8,8 @@ from typing import Any
 
 import requests
 
-from sqlch.core.paths import cache_dir
+from sqlch.core import accounts
+from sqlch.core.paths import cache_dir, write_private
 
 CACHE_TTL = 60 * 60 * 24 * 30  # 30 days
 
@@ -68,8 +69,8 @@ def _get_token() -> str | None:
                 return tok['access_token']
         except Exception:
             pass
-    cid = os.getenv('SPOTIFY_CLIENT_ID')
-    sec = os.getenv('SPOTIFY_CLIENT_SECRET')
+    cid, sec = accounts.get('spotify') or (
+        os.getenv('SPOTIFY_CLIENT_ID'), os.getenv('SPOTIFY_CLIENT_SECRET'))
     if not cid or not sec:
         return None
     auth = base64.b64encode(f'{cid}:{sec}'.encode()).decode()
@@ -82,7 +83,7 @@ def _get_token() -> str | None:
     r.raise_for_status()
     tok = r.json()
     tok['expires_at'] = time.time() + tok['expires_in'] - 30
-    _token_cache().write_text(json.dumps(tok))
+    write_private(_token_cache(), json.dumps(tok))
     return tok['access_token']
 
 

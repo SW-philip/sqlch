@@ -11,6 +11,10 @@
     pkgs = import nixpkgs { inherit system; };
   in
   {
+    overlays.default = final: _prev: {
+      sqlch = final.callPackage ./pkgs/sqlch { };
+    };
+
     packages.${system} = {
       sqlch = pkgs.callPackage ./pkgs/sqlch { };
       default = self.packages.${system}.sqlch;
@@ -31,8 +35,12 @@
         python3Packages.virtualenv
         python3Packages.pydbus
         python3Packages.pygobject3
+        python3Packages.numpy
+        python3Packages.pytest
         glib
         gobject-introspection
+        gtk4
+        librsvg
       ];
     };
   };
