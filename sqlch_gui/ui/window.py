@@ -144,7 +144,9 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
     def _daemon_monitor_loop(self):
         import time
         from .. import metadata
+        from .. import fleet
         tick = 0
+        remote = None
         while self._keep_running:
             resp = daemon.send({"cmd": "status"})
             icy = metadata.get_icy_track()
@@ -152,10 +154,16 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
             bitrate = daemon.get_stream_bitrate()
             fmt = daemon.get_stream_format()
             buffer = daemon.get_stream_buffer()
+            # Only an idle host shows another's playback. The bridge waits on
+            # every peer, so ask every few ticks and keep the answer between.
+            if resp and resp.get("current"):
+                remote = None
+            elif tick % 3 == 0:
+                remote = fleet.remote_playing()
 
             GLib.idle_add(
                 self._apply_daemon_state,
-                resp, icy, vol, muted, bitrate, fmt, buffer
+                resp, icy, vol, muted, bitrate, fmt, buffer, remote
             )
             tick += 1
             if tick % 5 == 0:
@@ -168,15 +176,23 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
                 self.now_playing.show_toast(text)
         return False
 
-    def _apply_daemon_state(self, resp, icy, vol, muted, bitrate, fmt, buffer) -> bool:
+    def _apply_daemon_state(self, resp, icy, vol, muted, bitrate, fmt, buffer,
+                            remote=None) -> bool:
         if not self._keep_running:
             return False
         self._missed_polls, connected = next_connected(
             self._missed_polls, resp is not None)
         self.now_playing.set_connected(connected)
+        recording = resp.get("recording") if resp else None
+        host = None
+        if remote and connected:
+            # The card shows the other host's playback as if it were local;
+            # stream pills and recording describe this host's player, so blank them.
+            host, resp = remote
+            icy, bitrate, fmt, buffer, recording = (None, None), None, None, None, None
+        self.now_playing.set_remote_host(host)
         self.now_playing.update(resp, icy=icy)
         playing = bool(resp and resp.get("ok") and resp.get("current"))
-        recording = resp.get("recording") if resp else None
         self.now_playing.update_indicators(
             bitrate, vol, muted, playing,
             recording=recording, fmt=fmt, buffer=buffer,
