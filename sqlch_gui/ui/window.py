@@ -196,6 +196,7 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         self.now_playing.update_indicators(
             bitrate, vol, muted, playing,
             recording=recording, fmt=fmt, buffer=buffer,
+            paused=bool(resp and resp.get("paused")),
         )
         artist, title = self.now_playing.get_current_track()
         self.station_list.set_active(self.now_playing.get_current_id(), artist, title)
