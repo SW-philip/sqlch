@@ -364,6 +364,12 @@ def pause() -> None:
     mpv_command("cycle", "pause")
 
 
+def is_paused() -> bool:
+    if _current and _current.get("handoff"):
+        return handoff.state(_current["handoff"]) == "paused"
+    return mpv_get("pause") is True
+
+
 def play_station(station: dict[str, Any]) -> None:
     global _current, _metadata_thread
 

@@ -82,6 +82,8 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         cur = player.current()
         resp = {'ok': True, 'status': player.status_string(), 'current': cur,
                 'recording': recorder.status()}
+        if cur:
+            resp['paused'] = player.is_paused()
         if cur and cur.get('type') == 'item':
             resp['position'], resp['duration'] = player.item_progress()
             resp['can_skip'] = player.can_skip()

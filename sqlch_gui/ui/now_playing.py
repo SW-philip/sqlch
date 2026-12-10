@@ -178,7 +178,7 @@ class NowPlayingPanel(Gtk.Box):
         transport.append(self.timeline)
         card.append(transport)
 
-        # --- Row 4: RecordBubble / stop-play toggle | speaker + volume ramp ---
+        # --- Row 4: RecordBubble / stop-play toggle / pause | speaker + volume ramp ---
         control_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 
         self.rec_bubble = RecordBubble()
@@ -190,6 +190,14 @@ class NowPlayingPanel(Gtk.Box):
         self.btn_toggle.add_css_class("primary")
         self.btn_toggle.connect("clicked", self.on_toggle_play)
         control_row.append(self.btn_toggle)
+
+        self._paused = False
+        self.btn_pause = Gtk.Button(icon_name="media-playback-pause-symbolic")
+        self.btn_pause.add_css_class("control-btn")
+        self.btn_pause.set_tooltip_text("Pause")
+        self.btn_pause.set_sensitive(False)
+        self.btn_pause.connect("clicked", self.on_pause_clicked)
+        control_row.append(self.btn_pause)
 
         control_row.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
@@ -507,9 +515,11 @@ class NowPlayingPanel(Gtk.Box):
 
     def update_indicators(self, bitrate: int | None, vol: float, muted: bool, playing: bool,
                           recording: dict | None = None, fmt: str | None = None,
-                          buffer: int | None = None):
+                          buffer: int | None = None, paused: bool = False):
         self._loaded = playing
         self.btn_toggle.set_icon_name("media-playback-stop-symbolic" if playing else "media-playback-start-symbolic")
+        self.btn_pause.set_sensitive(playing)
+        self._show_paused(playing and paused)
 
         # Block signals temporarily to prevent loopback configuration cascades
         self.vol_meter.handler_block(self._vol_handler)
@@ -540,6 +550,18 @@ class NowPlayingPanel(Gtk.Box):
 
     def on_record_clicked(self, bubble, mode):
         daemon.send({"cmd": "record", "action": "toggle", "mode": mode})
+
+    def _show_paused(self, paused: bool):
+        self._paused = paused
+        self.btn_pause.set_icon_name(
+            "media-playback-start-symbolic" if paused else "media-playback-pause-symbolic")
+        self.btn_pause.set_tooltip_text("Resume" if paused else "Pause")
+
+    def on_pause_clicked(self, _btn):
+        # The daemon's pause is a toggle; flip the icon now rather than wait
+        # for the next status poll, which sets it from the real state.
+        self._show_paused(not self._paused)
+        self._send_async({"cmd": "pause"})
 
     def on_toggle_play(self, btn):
         if self._loaded and self._remote_host:
