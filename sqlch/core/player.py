@@ -295,7 +295,7 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
     if mpris:
         args.insert(2, f"--script={mpris}")
     if video:
-        args.append("--wayland-app-id=sqlch-video")
+        args += ["--wayland-app-id=sqlch-video", "--hwdec=auto-safe"]
     else:
         args.append("--no-video")
     if preview:
@@ -310,6 +310,9 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
     if ytdl:
         # mpv's ytdl hook only searches its own PATH, which the daemon's may lack
         args.append(f"--script-opts=ytdl_hook-ytdl_path={ytdl}")
+        if video:
+            # uncapped yt-dlp picks 4K/AV1, which software-decodes and drops frames on the surface
+            args.append("--ytdl-format=bestvideo[height<=1080][vcodec!*=av01]+bestaudio/best[height<=1080]")
     if timeshift:
         args += [f"--cache-secs={TIMESHIFT_SECS}",
                  f"--demuxer-max-bytes={TIMESHIFT_BYTES}",
