@@ -21,6 +21,7 @@ SETTINGS_PATH = XDG_STATE / "sqlch-gui" / "visualizer.json"
 
 MODES = (("bars", "Bars"), ("mirror", "Mirror"), ("wave", "Wave"), ("radial", "Radial"),
          ("classic", "Classic"), ("scope", "Scope"))
+MODE_KEYS = [k for k, _l in MODES]
 WAVE_MODES = ("wave", "scope")
 LCD_MODES = ("classic", "scope")
 COLORS = (("dusk", "Dusk"), ("classic", "Classic"), ("MOON", "Moon"), ("SUN", "Sun"),
@@ -144,16 +145,9 @@ class VisualizerPane(Gtk.Box):
             widget.set_hexpand(True)
             grid.attach(widget, 1, i, 1, 1)
 
-        self.mode_dd = Gtk.DropDown.new_from_strings([label for _k, label in MODES])
-        self.mode_dd.set_selected([k for k, _l in MODES].index(self.settings["mode"]))
-        self.mode_dd.connect("notify::selected", lambda d, _p: self.set_setting(
-            "mode", MODES[d.get_selected()][0]))
+        self.mode_dd = self._dropdown("mode", MODES)
         row(0, "MODE", self.mode_dd)
-
-        self.color_dd = Gtk.DropDown.new_from_strings([label for _k, label in COLORS])
-        self.color_dd.set_selected([k for k, _l in COLORS].index(self.settings["color"]))
-        self.color_dd.connect("notify::selected", lambda d, _p: self.set_setting(
-            "color", COLORS[d.get_selected()][0]))
+        self.color_dd = self._dropdown("color", COLORS)
         row(1, "COLOR", self.color_dd)
 
         self.bars_scale = self._scale("bars", 1, 0)
@@ -168,6 +162,14 @@ class VisualizerPane(Gtk.Box):
             "peaks", s.get_active()))
         row(5, "PEAKS", self.peaks_sw)
         return grid
+
+    def _dropdown(self, key, options):
+        keys = [k for k, _l in options]
+        dd = Gtk.DropDown.new_from_strings([label for _k, label in options])
+        dd.set_selected(keys.index(self.settings[key]))
+        dd.connect("notify::selected",
+                   lambda d, _p: self.set_setting(key, keys[d.get_selected()]))
+        return dd
 
     def _scale(self, key, step, digits):
         lo, hi = LIMITS[key]
@@ -193,12 +195,12 @@ class VisualizerPane(Gtk.Box):
         self.canvas.queue_draw()
 
     def _sync_controls(self):
-        self.mode_dd.set_selected([k for k, _l in MODES].index(self.settings["mode"]))
+        self.mode_dd.set_selected(MODE_KEYS.index(self.settings["mode"]))
         self.gain_scale.set_value(self.settings["gain"])
 
     def next_mode(self):
-        keys = [k for k, _l in MODES]
-        self.set_setting("mode", keys[(keys.index(self.settings["mode"]) + 1) % len(keys)])
+        i = MODE_KEYS.index(self.settings["mode"])
+        self.set_setting("mode", MODE_KEYS[(i + 1) % len(MODE_KEYS)])
         self._sync_controls()
 
     def nudge_gain(self, delta):
@@ -459,24 +461,29 @@ class VisualizerPane(Gtk.Box):
         cr.set_line_width(max(1.5, 2 * math.pi * r0 / n * 0.6))
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         self._source(cr, height)
-        # Mirrored around the vertical axis so lows sit at the top.
-        for i, lv in enumerate(levels):
+
+        def rays(i):
+            # Mirrored around the vertical axis so lows sit at the top.
             for sign in (1, -1):
                 a = -math.pi / 2 + sign * (i + 0.5) / n * math.pi
-                r1 = r0 + max(1.0, lv * span)
-                cr.move_to(cx + r0 * math.cos(a), cy + r0 * math.sin(a))
-                cr.line_to(cx + r1 * math.cos(a), cy + r1 * math.sin(a))
+                yield math.cos(a), math.sin(a)
+
+        for i, lv in enumerate(levels):
+            r1 = r0 + max(1.0, lv * span)
+            for ca, sa in rays(i):
+                cr.move_to(cx + r0 * ca, cy + r0 * sa)
+                cr.line_to(cx + r1 * ca, cy + r1 * sa)
         cr.stroke()
         if self.settings["peaks"]:
             cr.set_source_rgb(*self._peak_rgb())
             for i, pk in enumerate(peaks):
                 if pk <= 0.01:
                     continue
-                for sign in (1, -1):
-                    a = -math.pi / 2 + sign * (i + 0.5) / n * math.pi
-                    r = r0 + pk * span + 3
-                    cr.arc(cx + r * math.cos(a), cy + r * math.sin(a), 1.5, 0, 2 * math.pi)
-                    cr.fill()
+                r = r0 + pk * span + 3
+                for ca, sa in rays(i):
+                    cr.new_sub_path()
+                    cr.arc(cx + r * ca, cy + r * sa, 1.5, 0, 2 * math.pi)
+            cr.fill()
 
     def reload_palette(self):
         self._colors = None
