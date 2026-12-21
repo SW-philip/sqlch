@@ -1,6 +1,5 @@
-"""Persisted open/placement state for the docked Library/Discover windows,
-plus Now Playing's position ("np": None = default top-right, else {"x","y"}
-in overlay coordinates)."""
+"""Persisted open/closed state for the Radio, Playlist and source panes, plus
+whether the player is collapsed. Window positions belong to the compositor."""
 
 import json
 from pathlib import Path
@@ -8,33 +7,13 @@ from pathlib import Path
 from .. import XDG_STATE
 
 STATE_PATH = XDG_STATE / "sqlch-gui" / "windows.json"
-NAMES = ("library", "discover")
+NAMES = ("radio", "playlist")
 
 
 def default_state(names=NAMES) -> dict:
-    state = {n: {"open": False, "placed": None} for n in names}
-    state["np"] = None
+    state = {n: {"open": False} for n in names}
+    state["np_collapsed"] = False
     return state
-
-
-def _int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
-
-
-def _placed(p):
-    if not isinstance(p, dict):
-        return None
-    if p.get("mode") == "np" and _int(p.get("dx")) and _int(p.get("dy")):
-        return {"mode": "np", "dx": p["dx"], "dy": p["dy"]}
-    if p.get("mode") == "free" and _int(p.get("x")) and _int(p.get("y")):
-        return {"mode": "free", "x": p["x"], "y": p["y"]}
-    return None
-
-
-def _np(p):
-    if isinstance(p, dict) and _int(p.get("x")) and _int(p.get("y")):
-        return {"x": p["x"], "y": p["y"]}
-    return None
 
 
 def load(path: Path = STATE_PATH, names=NAMES) -> dict:
@@ -48,9 +27,14 @@ def load(path: Path = STATE_PATH, names=NAMES) -> dict:
     for name in names:
         entry = raw.get(name)
         if isinstance(entry, dict):
-            state[name] = {"open": entry.get("open") is True,
-                           "placed": _placed(entry.get("placed"))}
-    state["np"] = _np(raw.get("np"))
+            state[name] = {"open": entry.get("open") is True}
+    if "radio" in names and "radio" not in raw:
+        # Library and Discover used to be separate windows; Radio inherits
+        # whichever was open.
+        old = [raw.get(n) for n in ("library", "discover") if isinstance(raw.get(n), dict)]
+        if old:
+            state["radio"] = {"open": any(o.get("open") is True for o in old)}
+    state["np_collapsed"] = raw.get("np_collapsed") is True
     return state
 
 

@@ -1,3 +1,4 @@
+import time
 import unittest
 
 import gi
@@ -21,8 +22,10 @@ class TestHeader(unittest.TestCase):
     def test_nameplate_strip_carries_the_grip(self):
         h = _header()
         row = h.nameplate_row
-        self.assertIs(row.get_parent(), h)
-        self.assertIs(h.get_first_child(), row)
+        handle = row.get_parent()
+        self.assertIsInstance(handle, Gtk.WindowHandle)
+        self.assertIs(handle, h.nameplate_handle)
+        self.assertIs(h.get_first_child(), handle)
         first = row.get_first_child()
         self.assertTrue(first.has_css_class("sq-nameplate"))
         self.assertTrue(first.get_next_sibling().has_css_class("dock-grip"))
@@ -86,11 +89,12 @@ class TestHeader(unittest.TestCase):
 
 
 class TestNavTabs(unittest.TestCase):
-    def test_two_text_tabs_none_active(self):
+    def test_radio_tab_none_active(self):
         from sqlch_gui.ui.controls import NavColumn
         nav = NavColumn()
         labels = {name: b.get_label() for name, b in nav._buttons.items()}
-        self.assertEqual(labels, {"library": "LIBRARY", "discover": "DISCOVER"})
+        self.assertEqual(labels, {"radio": "RADIO", "playlist": "PLAYLIST",
+                                  "visualizer": "VIS"})
         for b in nav._buttons.values():
             self.assertTrue(b.has_css_class("sq-tab"))
             self.assertFalse(b.has_css_class("active"))
@@ -156,16 +160,16 @@ class TestPreviousTracksReserveSpace(unittest.TestCase):
     def test_height_does_not_change_as_history_fills(self):
         p = self._panel()
         empty = p.lbl_previous.measure(Gtk.Orientation.VERTICAL, 300)[1]
-        p._history.appendleft(("Artist", "A very long title " * 20))
-        p._history.appendleft(("B", "T"))
-        p._history.appendleft(("C", "T"))
+        p._history.appendleft(("Artist", "A very long title " * 20, time.time()))
+        p._history.appendleft(("B", "T", time.time()))
+        p._history.appendleft(("C", "T", time.time()))
         p._update_previous_line()
         full = p.lbl_previous.measure(Gtk.Orientation.VERTICAL, 300)[1]
         self.assertEqual(empty, full)
 
     def test_rows_render_history_and_clear_on_reset(self):
         p = self._panel()
-        p._history.appendleft(("A", "T"))
+        p._history.appendleft(("A", "T", time.time()))
         p._update_previous_line()
         self.assertEqual(p._prev_rows[0].get_text(), "1. A — T")
         self.assertEqual(p._prev_rows[1].get_text().strip(), "")
@@ -178,7 +182,7 @@ class TestPreviousTracksReserveSpace(unittest.TestCase):
         p._cur_station_id = "wxpn"
         p._update_previous_line()
         self.assertEqual(p._prev_rows[0].get_text(), "It's playing now")
-        p._history.appendleft(("A", "T"))
+        p._history.appendleft(("A", "T", time.time()))
         p._update_previous_line()
         self.assertEqual(p._prev_rows[0].get_text(), "1. A — T")
         p.reset_ui()

@@ -1,97 +1,64 @@
 # tests/test_dock_state.py
 import json
-import pathlib
 import tempfile
 import unittest
+from pathlib import Path
 
 from sqlch_gui.ui import dock_state
 
 
-class TestDockState(unittest.TestCase):
+class TestState(unittest.TestCase):
     def setUp(self):
-        self.tmp = pathlib.Path(tempfile.mkdtemp())
-        self.path = self.tmp / "sub" / "windows.json"
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "windows.json"
 
-    def test_missing_file_gives_defaults(self):
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_default_has_only_open_flags_and_collapsed(self):
+        self.assertEqual(dock_state.default_state(), {
+            "radio": {"open": False}, "playlist": {"open": False},
+            "np_collapsed": False})
+
+    def test_missing_file_gives_default(self):
         self.assertEqual(dock_state.load(self.path), dock_state.default_state())
 
-    def test_round_trip(self):
-        s = dock_state.default_state()
-        s["library"] = {"open": True, "placed": {"mode": "np", "dx": -330, "dy": 12}}
-        s["discover"] = {"open": False, "placed": {"mode": "free", "x": 40, "y": 60}}
+    def test_roundtrip_with_extra_names(self):
+        names = dock_state.NAMES + ("local",)
+        s = dock_state.default_state(names)
+        s["local"]["open"] = True
+        s["np_collapsed"] = True
         dock_state.save(s, self.path)
-        self.assertEqual(dock_state.load(self.path), s)
+        self.assertEqual(dock_state.load(self.path, names=names), s)
 
-    def test_corrupt_file_gives_defaults(self):
-        self.path.parent.mkdir(parents=True)
+    def test_corrupt_file_gives_default(self):
         self.path.write_text("{not json")
         self.assertEqual(dock_state.load(self.path), dock_state.default_state())
 
-    def test_bad_entries_are_sanitized_individually(self):
-        self.path.parent.mkdir(parents=True)
+    def test_non_dict_file_gives_default(self):
+        self.path.write_text("[1, 2]")
+        self.assertEqual(dock_state.load(self.path), dock_state.default_state())
+
+    def test_old_file_keeps_open_flags_and_drops_placement(self):
         self.path.write_text(json.dumps({
-            "library": {"open": True, "placed": {"mode": "np", "dx": "x"}},
-            "discover": {"open": True, "placed": {"mode": "free", "x": 5, "y": 6}},
-            "bogus": {"open": True},
-        }))
+            "radio": {"open": True, "placed": {"mode": "np", "dx": -330, "dy": 0}},
+            "playlist": {"open": False, "placed": None},
+            "np": {"x": 900, "y": 48}, "np_collapsed": True, "pane_h": 480}))
         s = dock_state.load(self.path)
-        self.assertEqual(s["library"], {"open": True, "placed": None})
-        self.assertEqual(s["discover"]["placed"], {"mode": "free", "x": 5, "y": 6})
-        self.assertNotIn("bogus", s)
+        self.assertEqual(s, {"radio": {"open": True}, "playlist": {"open": False},
+                             "np_collapsed": True})
 
+    def test_open_must_be_exactly_true(self):
+        self.path.write_text(json.dumps({"radio": {"open": "yes"}}))
+        self.assertEqual(dock_state.load(self.path)["radio"], {"open": False})
 
-class TestNowPlayingPosition(unittest.TestCase):
-    def setUp(self):
-        self.path = pathlib.Path(tempfile.mkdtemp()) / "windows.json"
+    def test_radio_inherits_old_library_or_discover_open(self):
+        self.path.write_text(json.dumps({"library": {"open": False},
+                                         "discover": {"open": True}}))
+        self.assertEqual(dock_state.load(self.path)["radio"], {"open": True})
 
-    def _load_raw(self, raw):
-        self.path.write_text(json.dumps(raw))
-        return dock_state.load(self.path)
-
-    def test_default_is_none(self):
-        self.assertIsNone(dock_state.default_state()["np"])
-        self.assertNotIn("np", dock_state.NAMES)
-
-    def test_round_trip(self):
-        s = dock_state.default_state()
-        s["np"] = {"x": 900, "y": 48}
-        dock_state.save(s, self.path)
-        self.assertEqual(dock_state.load(self.path)["np"], {"x": 900, "y": 48})
-
-    def test_missing_or_corrupt_np_is_none(self):
-        self.assertIsNone(self._load_raw({"library": {"open": True}})["np"])
-        self.assertIsNone(self._load_raw({"np": "top-right"})["np"])
-        self.assertIsNone(self._load_raw({"np": {"x": 5}})["np"])
-
-    def test_non_int_coordinates_are_none(self):
-        self.assertIsNone(self._load_raw({"np": {"x": 1.5, "y": 2}})["np"])
-        self.assertIsNone(self._load_raw({"np": {"x": "1", "y": 2}})["np"])
-        self.assertIsNone(self._load_raw({"np": {"x": True, "y": 2}})["np"])
-
-    def test_extra_keys_are_dropped(self):
-        self.assertEqual(self._load_raw({"np": {"x": 1, "y": 2, "z": 3}})["np"],
-                         {"x": 1, "y": 2})
-
-
-class TestExtraNames(unittest.TestCase):
-    def setUp(self):
-        self.path = pathlib.Path(tempfile.mkdtemp()) / "windows.json"
-        self.names = dock_state.NAMES + ("local",)
-
-    def test_extra_name_defaults_closed(self):
-        s = dock_state.load(self.path, names=self.names)
-        self.assertEqual(s["local"], {"open": False, "placed": None})
-
-    def test_extra_name_round_trips(self):
-        s = dock_state.default_state(self.names)
-        s["local"] = {"open": True, "placed": {"mode": "free", "x": 5, "y": 6}}
-        dock_state.save(s, self.path)
-        self.assertEqual(dock_state.load(self.path, names=self.names)["local"], s["local"])
-
-    def test_unknown_saved_name_is_dropped(self):
-        self.path.write_text(json.dumps({"ghost": {"open": True}}))
-        self.assertNotIn("ghost", dock_state.load(self.path, names=self.names))
-
-    def test_default_names_ignore_saved_extra(self):
-        self.path.write_text(json.dumps({"local": {"open": True}}))
-        self.assertNotIn("local", dock_state.load(self.path))
+    def test_save_is_atomic_and_creates_dirs(self):
+        deep = Path(self.dir.name) / "a" / "b" / "windows.json"
+        dock_state.save(dock_state.default_state(), deep)
+        self.assertTrue(deep.exists())
+        self.assertFalse(deep.with_suffix(".tmp").exists())
