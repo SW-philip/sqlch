@@ -7,13 +7,10 @@ decided in transport.py."""
 
 import json
 import logging
-import os
-import tempfile
 import threading
-import time
 import uuid
 
-from sqlch.core.paths import data_dir
+from sqlch.core.paths import data_dir, set_aside, write_private
 
 log = logging.getLogger(__name__)
 
@@ -106,30 +103,12 @@ def _read_for_write() -> dict:
     try:
         return _load()
     except ValueError as e:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        bad = p.with_name(f"{p.name}.{stamp}.bad")
-        n = 1
-        while bad.exists():
-            bad = p.with_name(f"{p.name}.{stamp}-{n}.bad")
-            n += 1
-        log.error("%s is unreadable (%s); moving it to %s", p, e, bad.name)
-        os.replace(p, bad)
+        log.error("%s is unreadable (%s); moved to %s", p, e, set_aside(p).name)
         return _empty()
 
 
 def _write(state: dict) -> None:
-    p = path()
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=FILE + ".")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(state, f, indent=2)
-        os.replace(tmp, p)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_private(path(), json.dumps(state, indent=2))
 
 
 def _update(fn):

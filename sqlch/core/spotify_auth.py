@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import secrets
-import tempfile
 import time
 import webbrowser
 from contextlib import contextmanager
@@ -18,7 +17,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from sqlch.core.paths import data_dir
+from sqlch.core.paths import data_dir, write_private
 
 SCOPES = ("playlist-read-private playlist-read-collaborative user-follow-read "
           "user-library-read user-library-modify user-follow-modify "
@@ -39,7 +38,11 @@ class NotLoggedIn(AuthError):
     pass
 
 
-def _auth_base() -> str:
+def api_base() -> str:
+    return os.environ.get("SQLCH_SPOTIFY_BASE", "https://api.spotify.com/v1")
+
+
+def auth_base() -> str:
     return os.environ.get("SQLCH_SPOTIFY_AUTH_BASE", "https://accounts.spotify.com")
 
 
@@ -61,7 +64,7 @@ def authorize_url(client_id: str, port: int, verifier: str, state: str) -> str:
         "client_id": client_id, "response_type": "code",
         "redirect_uri": redirect_uri(port), "scope": SCOPES, "state": state,
         "code_challenge_method": "S256", "code_challenge": challenge(verifier)})
-    return f"{_auth_base()}/authorize?{query}"
+    return f"{auth_base()}/authorize?{query}"
 
 
 # ---- token file ----
@@ -79,19 +82,7 @@ def _load() -> dict | None:
 
 
 def _save(tok: dict) -> None:
-    path = _path()
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="spotify_user.")
-    try:
-        with os.fdopen(fd, "w") as f:
-            os.fchmod(f.fileno(), 0o600)
-            json.dump(tok, f)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_private(_path(), json.dumps(tok))
 
 
 def logged_in() -> bool:
@@ -122,7 +113,7 @@ def clear() -> None:
 # ---- token endpoint ----
 
 def _post_token(data: dict) -> dict:
-    req = Request(f"{_auth_base()}/api/token", data=urlencode(data).encode(),
+    req = Request(f"{auth_base()}/api/token", data=urlencode(data).encode(),
                   headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
         with urlopen(req, timeout=TIMEOUT) as r:

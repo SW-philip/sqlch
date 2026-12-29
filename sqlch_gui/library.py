@@ -1,9 +1,9 @@
-"""Station library CRUD, frequency pool management, and station list."""
+"""The GUI's side of the station library: edits, groups, favorites and the FM
+frequency every station is given."""
 
 import json
+import random
 import re
-import subprocess
-from pathlib import Path
 
 from . import FREQ_CACHE_JSON, LIBRARY_JSON
 
@@ -19,53 +19,11 @@ _KNOWN_FREQUENCIES: dict[str, float] = {
 }
 
 _PHILLY_FREQ_POOL: list[float] = [
-    88.1,
-    88.5,
-    88.9,
-    89.3,
-    89.7,
-    90.1,
-    90.5,
-    90.9,
-    91.3,
-    91.7,
-    92.1,
-    92.5,
-    92.9,
-    93.3,
-    93.7,
-    94.1,
-    94.5,
-    94.9,
-    95.3,
-    95.7,
-    96.1,
-    96.5,
-    96.9,
-    97.3,
-    97.7,
-    98.1,
-    98.5,
-    98.9,
-    99.3,
-    99.7,
-    100.1,
-    100.5,
-    100.9,
-    101.1,
-    101.5,
-    101.9,
-    102.1,
-    102.5,
-    102.9,
-    103.3,
-    103.9,
-    104.5,
-    105.3,
-    106.1,
-    106.5,
-    107.1,
-    107.9,
+    88.1, 88.5, 88.9, 89.3, 89.7, 90.1, 90.5, 90.9, 91.3, 91.7,
+    92.1, 92.5, 92.9, 93.3, 93.7, 94.1, 94.5, 94.9, 95.3, 95.7,
+    96.1, 96.5, 96.9, 97.3, 97.7, 98.1, 98.5, 98.9, 99.3, 99.7,
+    100.1, 100.5, 100.9, 101.1, 101.5, 101.9, 102.1, 102.5, 102.9, 103.3,
+    103.9, 104.5, 105.3, 106.1, 106.5, 107.1, 107.9,
 ]
 
 
@@ -115,8 +73,6 @@ def _assign_frequency(station_id: str) -> float | None:
             _save_freq_cache(cache)
             return f
 
-    import random
-
     f = round(random.uniform(87.5, 108.0), 1)
     cache[station_id] = f
     _save_freq_cache(cache)
@@ -124,25 +80,19 @@ def _assign_frequency(station_id: str) -> float | None:
 
 
 def get_station_list() -> list[dict]:
-    """Return the list of all library stations with populated frequencies and fallback metrics."""
+    """Every station, with a frequency and defaults for whatever is missing."""
     lib = _load_library()
     stations = lib.get("stations", [])
     for s in stations:
         if not s.get("frequency"):
             s["frequency"] = _assign_frequency(s["id"])
-        if "group" not in s:
-            s["group"] = "Unsorted"
-        if "bitrate" not in s:
-            s["bitrate"] = None
-        if "channels" not in s:
-            s["channels"] = None
-        if "favorite" not in s:
-            s["favorite"] = False
+        s.setdefault("group", "Unsorted")
+        s.setdefault("favorite", False)
     return stations
 
 
 def add_url(name: str, url: str) -> str | None:
-    """Add a new station by tracking its unique normalized ID. Returns an error string or None."""
+    """Add a station. Returns an error message, or None when it worked."""
     if not name or not url:
         return "Name and URL are required"
     station_id = re.sub(r"[^a-z0-9_-]", "", name.lower().replace(" ", "_"))
@@ -167,7 +117,6 @@ def add_url(name: str, url: str) -> str | None:
 
 
 def update(station_id: str, name: str, url: str) -> bool:
-    """Modify details for an existing station ID."""
     lib = _load_library()
     for s in lib["stations"]:
         if s["id"] == station_id:
@@ -179,7 +128,6 @@ def update(station_id: str, name: str, url: str) -> bool:
 
 
 def remove(station_id: str) -> bool:
-    """Delete a station from the library storage array."""
     lib = _load_library()
     orig_len = len(lib["stations"])
     lib["stations"] = [s for s in lib["stations"] if s["id"] != station_id]
@@ -190,7 +138,6 @@ def remove(station_id: str) -> bool:
 
 
 def set_frequency(station_id: str, new_freq: float) -> bool:
-    """Override the frequency value for a specific station."""
     lib = _load_library()
     for s in lib["stations"]:
         if s["id"] == station_id:
@@ -204,7 +151,6 @@ def set_frequency(station_id: str, new_freq: float) -> bool:
 
 
 def set_group(station_id: str, group: str) -> bool:
-    """Assign a station to a specific display group categorization header."""
     lib = _load_library()
     for s in lib["stations"]:
         if s["id"] == station_id:
@@ -215,7 +161,6 @@ def set_group(station_id: str, group: str) -> bool:
 
 
 def set_favorite(station_id: str, is_favorite: bool) -> bool:
-    """Mark or unmark a station as a favorite."""
     lib = _load_library()
     for s in lib["stations"]:
         if s["id"] == station_id:
@@ -226,7 +171,7 @@ def set_favorite(station_id: str, is_favorite: bool) -> bool:
 
 
 def backfill_freqs():
-    """Assign frequencies to any library stations that lack one (runs on every startup)."""
+    """Give every station that lacks one a frequency."""
     lib = _load_library()
     changed = False
     for station in lib["stations"]:
@@ -240,13 +185,10 @@ def backfill_freqs():
 
 
 def get_collapsed_groups() -> list[str]:
-    """Return the list of category group names currently collapsed in the UI."""
-    lib = _load_library()
-    return list(lib.get("collapsed_groups", []))
+    return list(_load_library().get("collapsed_groups", []))
 
 
 def set_collapsed_groups(names: list[str]):
-    """Persist the full set of currently-collapsed category group names."""
     lib = _load_library()
     lib["collapsed_groups"] = list(names)
     _save_library(lib)

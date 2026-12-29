@@ -48,7 +48,7 @@ class TestMpvArgs(unittest.TestCase):
         with mock.patch.object(player, "mpv_bin", return_value="mpv"), \
              mock.patch.object(player, "mpv_socket", return_value=Path("/r/s")), \
              mock.patch.object(player, "mpris_plugin", return_value=None), \
-             mock.patch.object(player.shutil, "which", return_value="/bin/yt-dlp"):
+             mock.patch("shutil.which", return_value="/bin/yt-dlp"):
             yt = player._mpv_args("https://www.youtube.com/watch?v=x", video=True)
             other = player._mpv_args("/m/a.mp3")
         self.assertIn("--script-opts=ytdl_hook-ytdl_path=/bin/yt-dlp", yt)

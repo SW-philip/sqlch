@@ -1,20 +1,24 @@
-"""Interactive Station Library interface with grouped lists and inline CRUD editing."""
+"""Radio pane's Library: grouped stations, search, add and edit, and what each
+one is playing."""
 
 import threading
 import time
 
 from gi.repository import Gtk, Gdk, GLib
-from .. import library, daemon, icyprobe, metadata
+
+from sqlch.core import icyprobe
+from .. import library, daemon, metadata
 from . import dnd
 from .banner import RibbonBanner, PennantTag
 from .eq_strip import EqStrip
 from .scroll_label import ScrollLabel
-from .tooltips import station_tooltip
+from .tooltips import parse_freq, station_tooltip
 
 PROBE_STALE_SECS = 45
 PROBE_TICK_SECS = 60
 PROBE_WORKERS = 4
 FAVORITES_GROUP = "★ Favorites"
+
 
 def format_live_text(artist: str | None, title: str | None) -> str:
     parts = [p for p in (artist, title) if p]
@@ -23,11 +27,6 @@ def format_live_text(artist: str | None, title: str | None) -> str:
     return "♫ " + " — ".join(parts)
 
 
-def _parse_freq(v) -> float:
-    try:
-        return float(str(v or "0").split()[0])
-    except (ValueError, IndexError):
-        return 0.0
 
 class StationListPanel(Gtk.Box):
     def __init__(self, parent_window):
@@ -38,16 +37,14 @@ class StationListPanel(Gtk.Box):
         self.set_margin_bottom(6)
         self.win = parent_window
 
-        # Inline catalog text filtering bar
-        self.filter_entry = Gtk.Entry(placeholder_text="Filter local library...")
+        self.filter_entry = Gtk.Entry(placeholder_text="Filter library…")
         self.filter_entry.add_css_class("field-entry")
         self.filter_entry.connect("changed", self.on_filter_changed)
         self.append(self.filter_entry)
 
-        # Add manual configuration trigger bar
         add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         add_box.add_css_class("list-header")
-        self.ent_name = Gtk.Entry(placeholder_text="Station Name")
+        self.ent_name = Gtk.Entry(placeholder_text="Station name")
         self.ent_name.set_hexpand(True)
         self.ent_name.add_css_class("field-entry")
         self.ent_url = Gtk.Entry(placeholder_text="Stream URL")
@@ -61,7 +58,6 @@ class StationListPanel(Gtk.Box):
         add_box.append(btn_add)
         self.append(add_box)
 
-        # Scrolled containment tree
         scroll = Gtk.ScrolledWindow()
         scroll.set_vexpand(True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -92,30 +88,24 @@ class StationListPanel(Gtk.Box):
                 return True
             return getattr(child, "_group_name", None) not in self._collapsed_groups
 
-        # Section-rule headers never participate in filtering.
         if isinstance(child, RibbonBanner):
             return False
-        # A favorited station gets two row widgets (one pinned under Favorites,
-        # one under its real category); with headers hidden during search,
-        # showing both would look like an unexplained duplicate. Hide the
-        # Favorites-section copy so the station surfaces once, from its
-        # category section.
+        # A favorite has two rows, one under Favorites and one in its group;
+        # with the headers hidden the pair would look like a duplicate.
         if getattr(child, "_group_name", None) == FAVORITES_GROUP:
             return False
-        # Let explicit structural heading text rows through without suppression
         if not isinstance(child, Gtk.Box):
             return True
 
-        # Extract textual tags or names hidden in sub-elements
         for widget in child:
-            if isinstance(widget, PennantTag): # Group tag pennant
+            if isinstance(widget, PennantTag):
                 if search_text in widget.label.get_text().lower():
                     return True
-            elif isinstance(widget, Gtk.Box): # Primary center box
+            elif isinstance(widget, Gtk.Box):
                 for label in widget:
                     if isinstance(label, Gtk.Label) and search_text in label.get_text().lower():
                         return True
-            elif isinstance(widget, Gtk.Label): # Side info chips
+            elif isinstance(widget, Gtk.Label):
                 if search_text in widget.get_text().lower():
                     return True
 
@@ -125,14 +115,12 @@ class StationListPanel(Gtk.Box):
         self.list_box.invalidate_filter()
 
     def refresh(self):
-        """Rebuild entire listing catalog mapping."""
         while child := self.list_box.get_first_child():
             self.list_box.remove(child)
         self._rows_map.clear()
 
         stations = library.get_station_list()
 
-        # Sort catalog entries cleanly by grouping parameters
         groups = {}
         for s in stations:
             g = s.get("group", "Unsorted")
@@ -148,10 +136,10 @@ class StationListPanel(Gtk.Box):
         for g_name in sorted(groups.keys()):
             self._append_group_rows(
                 g_name,
-                sorted(groups[g_name], key=lambda x: _parse_freq(x.get("frequency"))),
+                sorted(groups[g_name], key=lambda x: parse_freq(x.get("frequency"))),
             )
 
-        # Re-apply any already-probed live lines to the rebuilt rows
+        # carry already-probed titles over to the new rows
         for s_id, entries in self._rows_map.items():
             text = self._probe_titles.get(s_id, "")
             for row, live_lbl, mini_eq in entries:
@@ -163,7 +151,6 @@ class StationListPanel(Gtk.Box):
                     mini_eq.set_active(True)
 
     def _append_group_rows(self, group_name: str, stations: list[dict], gold: bool = False):
-        # Category header: a hairline section rule spanning the list.
         banner = RibbonBanner(
             group_name,
             gold=gold,
@@ -203,7 +190,7 @@ class StationListPanel(Gtk.Box):
         # fixed width so 96.1 and 106.1 line the names up
         freq_lbl = Gtk.Label(xalign=1.0, width_chars=5)
         freq_lbl.add_css_class("station-freq")
-        freq_lbl.set_text(f"{_parse_freq(s.get('frequency')):.1f}")
+        freq_lbl.set_text(f"{parse_freq(s.get('frequency')):.1f}")
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         body.set_hexpand(True)
@@ -228,7 +215,6 @@ class StationListPanel(Gtk.Box):
         row.append(mini_eq)
         row.append(tag_pennant)
 
-        # Secondary click binding context setup
         click_gesture = Gtk.GestureClick()
         click_gesture.set_button(0)
         click_gesture.connect(
@@ -266,28 +252,27 @@ class StationListPanel(Gtk.Box):
             vbox.append(btn_q)
         vbox.append(Gtk.Separator())
 
-        # Modification entries
         ent_edit_name = Gtk.Entry(text=station["name"])
         ent_edit_url = Gtk.Entry(text=station["url"])
-        ent_edit_freq = Gtk.Entry(text=f"{_parse_freq(station.get('frequency')):.1f}")
+        ent_edit_freq = Gtk.Entry(text=f"{parse_freq(station.get('frequency')):.1f}")
         ent_edit_group = Gtk.Entry(text=station.get("group", "Unsorted"))
 
-        btn_save = Gtk.Button(label="Save Modifications")
+        btn_save = Gtk.Button(label="Save")
         btn_save.add_css_class("menu-btn")
         btn_save.connect("clicked", lambda b: self.on_save_edit(popover, station["id"], ent_edit_name.get_text(), ent_edit_url.get_text(), ent_edit_freq.get_text(), ent_edit_group.get_text()))
 
-        btn_del = Gtk.Button(label="Delete Station")
+        btn_del = Gtk.Button(label="Delete")
         btn_del.add_css_class("menu-btn")
         btn_del.add_css_class("destructive-action")
         btn_del.connect("clicked", lambda b: self.on_delete_station(popover, station["id"]))
 
-        vbox.append(Gtk.Label(label="Edit Name:", xalign=0.0))
+        vbox.append(Gtk.Label(label="Name", xalign=0.0))
         vbox.append(ent_edit_name)
-        vbox.append(Gtk.Label(label="Edit Stream URL:", xalign=0.0))
+        vbox.append(Gtk.Label(label="Stream URL", xalign=0.0))
         vbox.append(ent_edit_url)
-        vbox.append(Gtk.Label(label="Frequency:", xalign=0.0))
+        vbox.append(Gtk.Label(label="Frequency", xalign=0.0))
         vbox.append(ent_edit_freq)
-        vbox.append(Gtk.Label(label="Category Group:", xalign=0.0))
+        vbox.append(Gtk.Label(label="Group", xalign=0.0))
         vbox.append(ent_edit_group)
         vbox.append(btn_save)
         vbox.append(Gtk.Separator())
@@ -348,18 +333,16 @@ class StationListPanel(Gtk.Box):
         live_lbl.set_visible(bool(text))
         row.set_tooltip_text(station_tooltip(row._station, text))
 
-    # --- Live track probing for non-playing stations ---
+    # ---- what the other stations are playing ----
 
     def on_shown(self):
-        """Called when the panel becomes visible; sweep if results are stale."""
+        """Probe again if the last sweep is stale."""
         if time.monotonic() - self._last_probe > PROBE_STALE_SECS:
             self._probe_all()
 
     def abort_probes(self):
-        """Drop the queued remainder of a sweep (window hidden). In-flight
-        socket reads finish on their own 4s timeout; only not-yet-started
-        probes are skipped, and the sweep stays marked stale so the next
-        open re-probes."""
+        """Skip the probes that haven't started yet. The sweep stays marked
+        stale, so the next open runs it again."""
         self._abort_probes.set()
 
     def _probe_tick(self) -> bool:

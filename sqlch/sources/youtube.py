@@ -109,6 +109,10 @@ def browse(path: str | None = None) -> list[dict]:
     return _items(_extract(path, LIST_LIMIT))
 
 
+def _valid_video_id(vid) -> bool:
+    return bool(vid) and all(c.isalnum() or c in "_-" for c in vid)
+
+
 def valid_channel_id(channel_id: str) -> bool:
     return bool(_CHANNEL_ID.match(channel_id or ""))
 
@@ -168,14 +172,12 @@ def _cover(vid: str) -> str | None:
 def thumbnail(item: dict) -> str | None:
     """Cached cover for a listing row; blocking, so call it off the main thread."""
     vid = item.get("id")
-    if not vid or not all(c.isalnum() or c in "_-" for c in vid):
-        return None
-    return _cover(vid)
+    return _cover(vid) if _valid_video_id(vid) else None
 
 
 def resolve(item: dict) -> Target:
     vid = item["id"]
-    if not vid or not all(c.isalnum() or c in "_-" for c in vid):
+    if not _valid_video_id(vid):
         raise ValueError("bad youtube id")
     meta = {"title": item.get("title"), "artist": item.get("artist"),
             "album": None, "art": _cover(vid)}

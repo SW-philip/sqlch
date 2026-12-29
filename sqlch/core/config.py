@@ -11,14 +11,9 @@ def config_path() -> Path:
 def load() -> dict:
     p = config_path()
     if not p.exists():
-        data = {'stations': [], 'channels': [], 'last_played': {}}
-        p.write_text(json.dumps(data, indent=2))
-        return data
+        p.write_text('{}\n')  # a file to edit
+        return {}
     try:
         return json.loads(p.read_text())
     except Exception:
-        return {'stations': [], 'channels': [], 'last_played': {}}
-
-
-def save(data: dict):
-    config_path().write_text(json.dumps(data, indent=2))
+        return {}

@@ -1,30 +1,15 @@
-"""Decorative EQ bead strip — a non-audio-reactive procedural animation.
-
-Revisits the "future work" item tabled in the 2026-07-01 visual refresh
-spec: a real audio-reactive meter needs an mpv audio-filter pipeline
-(astats/showvolume) and was judged too risky then. This is the decorative
-fallback that spec named, drawn in the same Cairo-widget idiom as the
-controls in controls.py.
-"""
+"""Playing-state indicator: a little EQ that bobs on a timer. Decorative; the
+visualizer is the one that listens to the audio."""
 
 import math
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib
 from .. import palette
-
-
-def _hex_to_rgb_floats(hex_val: str) -> tuple[float, float, float]:
-    h = hex_val.lstrip('#')
-    if len(h) == 3:
-        h = ''.join(c * 2 for c in h)
-    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-    return r, g, b
+from .drawing import rgb, rounded_rect
 
 
 class EqStrip(Gtk.DrawingArea):
-    """Row of soft fabric 'beads' that bob in a procedural wave while active."""
-
     FRAME_MS = 80
 
     def __init__(self, n_beads: int = 7, width: int = 68, height: int = 18):
@@ -57,10 +42,9 @@ class EqStrip(Gtk.DrawingArea):
         return self._running
 
     def _on_draw(self, area, cr, width, height, user_data=None):
-        # One flat tone that reads against the .station-row.active fill
-        # (STAR) these beads sit on -- NIGHT is that row's own text color.
+        # NIGHT: the text color of the active station row this sits on
         colors = palette.load()
-        r, g, b = _hex_to_rgb_floats(colors.get('NIGHT', '#232136'))
+        r, g, b = rgb(colors.get('NIGHT', '#232136'))
 
         n = self.n_beads
         gap = 3.0
@@ -75,15 +59,5 @@ class EqStrip(Gtk.DrawingArea):
             x = i * (bead_w + gap)
             y = height - bead_h
             cr.set_source_rgba(r, g, b, 0.85)
-            self._rounded_bar(cr, x, y, bead_w, bead_h)
+            rounded_rect(cr, x, y, bead_w, bead_h, 4.0)
             cr.fill()
-
-    @staticmethod
-    def _rounded_bar(cr, x, y, w, h):
-        r = min(w / 2.0, h / 2.0, 4.0)
-        cr.new_sub_path()
-        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
-        cr.close_path()

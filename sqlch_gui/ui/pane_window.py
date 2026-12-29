@@ -113,13 +113,13 @@ class PaneWindow(Gtk.Window):
         self.panel = None
         return panel
 
-    # --- closing goes through the manager, which records it and destroys us ---
+    # ---- closing goes through the manager, which records it and destroys us ----
 
     def _on_close_request(self, _w):
         self.manager.hide(self.name)
         return True
 
-    # --- views ---
+    # ---- views ----
 
     @property
     def view(self) -> str:

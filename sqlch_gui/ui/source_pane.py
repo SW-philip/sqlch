@@ -1,4 +1,4 @@
-"""Generic dock pane for a media source: browse folders, search, play items."""
+"""The pane for any registered media source: browse, search, play."""
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +26,8 @@ def _is_search(path):
     return isinstance(path, tuple) and path[:1] == (SEARCH,)
 
 
-def _thread_run(work, done):
+def thread_run(work, done):
+    """work() on a thread, then done(result, error text or None) on the main loop."""
     def run():
         try:
             result, err = work(), None
@@ -38,7 +39,7 @@ def _thread_run(work, done):
 
 
 class SourcePane(Gtk.Box):
-    def __init__(self, parent_window, source, run_async=_thread_run, play=None,
+    def __init__(self, parent_window, source, run_async=thread_run, play=None,
                  store=None, send=None, watch=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.set_margin_start(6)
@@ -565,32 +566,26 @@ class SourcePane(Gtk.Box):
             return False
         self._run(lambda: self._send(dnd.queue_msg("item", item, play_next)), done)
 
-    def _offer_resume(self, item, point, anchor):
+    def _offer(self, choices, anchor, start):
+        """A popover of (label, value) buttons; a click calls start(value, popover)."""
         pop = Gtk.Popover()
         pop.set_parent(anchor)
         pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        for label, resume in ((f"Resume from {format_duration(point)}", True),
-                              ("Start over", False)):
+        for label, value in choices:
             btn = Gtk.Button(label=label)
             btn.add_css_class("row-btn")
-            btn.connect("clicked", lambda b, r=resume, p=pop: self._start(item, r, p))
+            btn.connect("clicked", lambda b, v=value: start(v, pop))
             box.append(btn)
         pop.set_child(box)
         pop.popup()
 
+    def _offer_resume(self, item, point, anchor):
+        self._offer(((f"Resume from {format_duration(point)}", True), ("Start over", False)),
+                    anchor, lambda resume, pop: self._start(item, resume, pop))
+
     def _offer_modes(self, item, modes, anchor):
-        pop = Gtk.Popover()
-        pop.set_parent(anchor)
-        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        for label, mode in modes:
-            btn = Gtk.Button(label=label)
-            btn.add_css_class("row-btn")
-            btn.connect("clicked", lambda b, m=mode, p=pop: self._start_mode(item, m, p))
-            box.append(btn)
-        pop.set_child(box)
-        pop.popup()
+        self._offer(modes, anchor, lambda mode, pop: self._start_mode(item, mode, pop))
 
     def _start_mode(self, item, mode, pop):
         pop.popdown()

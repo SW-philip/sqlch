@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 from sqlch.core import follows
 from sqlch.core.paths import cache_dir
+from sqlch.core.urlcheck import is_http
 from sqlch.sources import _podcast_dirs as dirs
 from sqlch.sources import source_config
 from sqlch.sources.base import Target, make_item
@@ -23,8 +24,8 @@ from sqlch.sources.base import Target, make_item
 NAME = "podcasts"
 TITLE = "PODCASTS"
 LABEL = "Podcasts"
-HINT = ("Searches Apple Podcasts. Add Podcast Index in Sources > Accounts, or put PODCASTINDEX_API_KEY and "
-        "PODCASTINDEX_API_SECRET in /run/secrets/podcastindex_env to search "
+HINT = ("Searches Apple Podcasts. Add Podcast Index in Sources > Accounts, "
+        "or put PODCASTINDEX_API_KEY and PODCASTINDEX_API_SECRET in /run/secrets/podcastindex_env to search "
         "Podcast Index too.")
 HAS_DATES = True
 GROUPINGS = ("source", "genre", "az")
@@ -129,10 +130,6 @@ ART_TIMEOUT = 3
 _ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 
 
-def _is_http(url) -> bool:
-    return isinstance(url, str) and url.startswith(("http://", "https://"))
-
-
 def _download(url: str, limit: int, timeout: float = TIMEOUT) -> bytes:
     req = Request(url, headers={"User-Agent": dirs.UA})
     with urlopen(req, timeout=timeout) as r:
@@ -223,7 +220,7 @@ def parse_feed(data: bytes, feed_url: str) -> list[dict]:
 
 
 def _cached_art(url) -> str | None:
-    if not _is_http(url):
+    if not is_http(url):
         return None
     dest = cache_dir() / "podcasts" / (hashlib.sha1(url.encode()).hexdigest()[:20] + ".img")
     if dest.is_file():
@@ -246,7 +243,7 @@ def _cached_art(url) -> str | None:
 
 def resolve(item: dict) -> Target:
     url = item.get("url")
-    if not _is_http(url):
+    if not is_http(url):
         raise ValueError("episode has no audio url")
     show = item.get("artist")
     meta = {"title": item.get("title"), "artist": show, "album": show,
@@ -259,6 +256,6 @@ def browse(path: str | None = None) -> list[dict]:
     if not path or path == "section:following":
         return [_followed_item(r) for r in follows.list_podcasts()]
     kind, _, url = path.partition(":")
-    if kind != "feed" or not _is_http(url):
+    if kind != "feed" or not is_http(url):
         raise ValueError("bad podcasts path")
     return parse_feed(_fetch_feed(url), url)

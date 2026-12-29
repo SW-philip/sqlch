@@ -12,13 +12,13 @@ from sqlch.core import playqueue
 from .. import daemon
 from . import dnd
 from .playlist_math import insert_index, move_target
-from .source_pane import _thread_run
+from .source_pane import thread_run
 from .timefmt import format_duration
 
 
 class PlaylistPane(Gtk.Box):
     def __init__(self, parent_window, read=playqueue.read, send=None,
-                 run_async=_thread_run, watch=True):
+                 run_async=thread_run, watch=True):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.set_margin_start(6)
         self.set_margin_end(6)
@@ -85,7 +85,7 @@ class PlaylistPane(Gtk.Box):
     def on_shown(self):
         self.refresh()
 
-    # --- state -> widgets ---
+    # ---- state -> widgets ----
 
     def refresh(self) -> bool:
         state = self._read()
@@ -166,7 +166,7 @@ class PlaylistPane(Gtk.Box):
             dnd.attach_drag(row, {"move": entry["uid"]})
         return row
 
-    # --- commands ---
+    # ---- commands ----
 
     def _call(self, msg):
         self._run(lambda: self._send(msg), self._done)
@@ -188,7 +188,7 @@ class PlaylistPane(Gtk.Box):
     def _play(self, entry):
         self._call({"cmd": "queue_play", "uid": entry["uid"]})
 
-    # --- drag and drop ---
+    # ---- drag and drop ----
 
     def _midpoints(self) -> list[float]:
         mids = []

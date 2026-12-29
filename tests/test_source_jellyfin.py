@@ -189,5 +189,15 @@ class TestDescription(unittest.TestCase):
         self.assertEqual(seen["params"]["Fields"], "Overview")
 
 
+class TestNoServer(unittest.TestCase):
+    def test_a_key_without_a_server_is_not_set_up(self):
+        with mock.patch.object(jellyfin, "source_config", lambda n: {}), \
+             mock.patch.object(jellyfin.accounts, "get", return_value=None), \
+             mock.patch.object(jellyfin, "_token", return_value="KEY"):
+            self.assertFalse(jellyfin.available())
+            with self.assertRaises(ValueError):
+                jellyfin._server()
+
+
 if __name__ == "__main__":
     unittest.main()

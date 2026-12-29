@@ -35,7 +35,7 @@ class TestPlayItemResume(unittest.TestCase):
     def play(self, resume, row):
         src = mock.Mock()
         src.resolve.return_value = "target"
-        with mock.patch.dict(daemon.sources.REGISTRY, {"youtube": src}), \
+        with mock.patch.dict("sqlch.sources.REGISTRY", {"youtube": src}), \
              mock.patch.object(daemon.progress, "get", return_value=row), \
              mock.patch.object(daemon, "track_once"), \
              mock.patch.object(daemon.player, "play_target") as pt:

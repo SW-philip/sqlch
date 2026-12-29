@@ -1,15 +1,17 @@
-"""ICY track metadata, enriched cache, cover art, and sqlch enrich bridge."""
+"""ICY titles, the enrichment cache and cover art."""
 
 import hashlib
 import html
 import json
 import re
-import socket
+import subprocess
 import threading
 import urllib.request
 from pathlib import Path
 
-from . import COVERS_DIR, ENRICHED_JSON, MPV_SOCK
+from sqlch.core.tracks import split_title, track_key
+from . import COVERS_DIR, ENRICHED_JSON
+from .daemon import mpv_get_property
 
 
 def _parse_iheart(title: str) -> tuple[str | None, str | None]:
@@ -32,13 +34,7 @@ def parse_icy(title: str) -> tuple[str | None, str | None]:
     title = html.unescape(title)
     if "song_spot=" in title:
         return _parse_iheart(title)
-    if " - " in title:
-        artist, track = title.split(" - ", 1)
-    elif "-" in title:
-        artist, track = title.split("-", 1)
-    else:
-        return None, title.strip()
-    return artist.strip() or None, track.strip() or None
+    return split_title(title)
 
 
 def download_cover(url: str, dest_path: Path) -> bool:
@@ -58,10 +54,6 @@ def _strip_live_qualifier(title: str) -> str:
     return re.sub(
         r"\s*[\(\[][^\]\)]*live[^\]\)]*[\)\]]", "", title, flags=re.IGNORECASE
     ).strip()
-
-
-def _norm(s: str) -> str:
-    return " ".join(s.lower().strip().split())
 
 
 def _resolve_cover_entry(artist: str, title: str) -> str | None:
@@ -85,36 +77,13 @@ def run_enrich(artist: str, title: str):
         pass
 
 
-def _mpv_metadata() -> tuple[str | None, str | None]:
-    if not MPV_SOCK.exists():
-        return None, None
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(0.3)
-            s.connect(str(MPV_SOCK))
-            s.sendall(
-                (json.dumps({"command": ["get_property", "metadata"]}) + "\n").encode()
-            )
-            buf = b""
-            while not buf.endswith(b"\n"):
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-        if buf.strip():
-            resp = json.loads(buf.decode())
-            if resp.get("error") == "success" and resp.get("data"):
-                d = resp["data"]
-                icy = d.get("icy-title") or d.get("title")
-                if icy:
-                    return parse_icy(icy)
-    except Exception:
-        pass
-    return None, None
+def _mpv_track() -> tuple[str | None, str | None]:
+    d = mpv_get_property("metadata") or {}
+    icy = d.get("icy-title") or d.get("title")
+    return parse_icy(icy) if icy else (None, None)
 
 
 def _playerctl_track() -> tuple[str | None, str | None]:
-    import subprocess
     try:
         r = subprocess.run(
             ["playerctl", "-p", "mpv", "metadata", "--format", "{{title}}"],
@@ -130,41 +99,15 @@ def _playerctl_track() -> tuple[str | None, str | None]:
 
 
 def get_icy_track() -> tuple[str | None, str | None]:
-    a, t = _mpv_metadata()
+    a, t = _mpv_track()
     if a or t:
         return a, t
     return _playerctl_track()
 
 
 def get_icy_genre() -> str | None:
-    if not MPV_SOCK.exists():
-        return None
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(0.3)
-            s.connect(str(MPV_SOCK))
-            s.sendall(
-                (
-                    json.dumps({"command": ["get_property", "filtered-metadata"]})
-                    + "\n"
-                ).encode()
-            )
-            buf = b""
-            while not buf.endswith(b"\n"):
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-        if buf.strip():
-            resp = json.loads(buf.decode())
-            if resp.get("error") == "success" and resp.get("data"):
-                d = resp["data"]
-                for k in ["icy-genre", "genre", "icy-name"]:
-                    if d.get(k):
-                        return d[k]
-    except Exception:
-        pass
-    return None
+    d = mpv_get_property("filtered-metadata") or {}
+    return d.get("icy-genre") or d.get("genre") or d.get("icy-name") or None
 
 
 def get_enriched_meta(artist: str, title: str) -> dict | None:
@@ -172,9 +115,7 @@ def get_enriched_meta(artist: str, title: str) -> dict | None:
         return None
     try:
         data = json.loads(ENRICHED_JSON.read_text())
-        clean_t = _strip_live_qualifier(title)
-        key = f"{_norm(artist)}::{_norm(clean_t)}"
-        return data.get(key)
+        return data.get(track_key(artist, _strip_live_qualifier(title)))
     except Exception:
         return None
 

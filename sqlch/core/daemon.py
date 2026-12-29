@@ -6,11 +6,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlch import sources
-from sqlch.core import awake, discover, follows, library, notify, player, playqueue, progress, transport, watcher
-from sqlch.core.urlcheck import is_stream_url
-from sqlch.sources import youtube
+from sqlch.core import awake, discover, follows, library, player, playqueue, progress, transport, watcher
 from sqlch.core.paths import runtime_dir
+from sqlch.core.urlcheck import is_http, is_stream_url
+from sqlch.sources import youtube
 
 
 def control_sock() -> Path:
@@ -161,7 +160,7 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         url = (msg.get('url') or '').strip()
         if not url:
             return {'ok': False, 'error': 'missing url'}
-        dur = int(msg.get('duration') or 12)
+        dur = int(msg.get('duration') or 10)
         player.preview(url, duration=dur)
         return {'ok': True}
     if cmd == 'next':
@@ -178,15 +177,12 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
             return {'ok': True, 'recording': recorder.status()}
         if action == 'stop':
             return recorder.stop()
-        if action == 'start':
-            cur = player.current() or {}
-            return recorder.start(mode, cur.get('item'))
-        if action == 'toggle':
-            if recorder.status()['active']:
-                return recorder.stop()
-            cur = player.current() or {}
-            return recorder.start(mode, cur.get('item'))
-        return {'ok': False, 'error': f'unknown record action: {action}'}
+        if action not in ('start', 'toggle'):
+            return {'ok': False, 'error': f'unknown record action: {action}'}
+        if action == 'toggle' and recorder.status()['active']:
+            return recorder.stop()
+        cur = player.current() or {}
+        return recorder.start(mode, cur.get('item'))
     if cmd == 'toggle_favorite':
         item = msg.get('item')
         if not isinstance(item, dict):
@@ -210,14 +206,13 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         return {'ok': True}
     if cmd == 'podcast_follow':
         item = msg.get('item')
-        feed = item.get('feed_url') if isinstance(item, dict) else None
-        if not (isinstance(feed, str) and feed.startswith(('http://', 'https://'))):
+        if not isinstance(item, dict) or not is_http(item.get('feed_url')):
             return {'ok': False, 'error': 'bad feed url'}
         follows.follow_podcast(item)
         return {'ok': True}
     if cmd == 'podcast_unfollow':
         feed = msg.get('feed_url')
-        if not (isinstance(feed, str) and feed.startswith(('http://', 'https://'))):
+        if not is_http(feed):
             return {'ok': False, 'error': 'bad feed url'}
         follows.unfollow_podcast(feed)
         return {'ok': True}
@@ -279,16 +274,15 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
 
 def run_daemon():
     sock = control_sock()
-    # Start MPRIS daemon in background thread
-    from sqlch.core import mpris_daemon
-    threading.Thread(target=mpris_daemon.main, daemon=True, name="mpris").start()
+    from sqlch.core import mpris_daemon  # needs gi and pydbus, which a plain virtualenv lacks
+    threading.Thread(target=mpris_daemon.main, daemon=True, name='mpris').start()
     watcher.start(youtube.fetch_feed, youtube.poll_seconds)
     try:
         playqueue.set_now(None)  # mpv did not survive the restart; nothing is playing
     except Exception:
         pass
-    threading.Thread(target=_track_loop, daemon=True, name="progress").start()
-    threading.Thread(target=_tick_loop, daemon=True, name="queue-tick").start()
+    threading.Thread(target=_track_loop, daemon=True, name='progress').start()
+    threading.Thread(target=_tick_loop, daemon=True, name='queue-tick').start()
 
     try:
         if sock.exists():

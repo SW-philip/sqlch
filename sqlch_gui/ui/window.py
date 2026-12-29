@@ -1,12 +1,15 @@
-"""Now Playing: a plain borderless toplevel, moved by its nameplate strip.
-The panes are separate toplevels owned by PaneManager."""
+"""The player window: a borderless toplevel holding the Now Playing card, plus
+the loop that polls the daemon. The panes are windows of their own, see
+pane_manager.py."""
 
 import threading
+import time
+
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, Gtk, GLib, Gio
 
-from .. import daemon, palette
+from .. import daemon, fleet, metadata, palette
 from .common import load_custom_css
 from .header import next_connected
 from .now_playing import NowPlayingPanel
@@ -32,7 +35,6 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         self.add_css_class("dock-overlay")
         self._missed_polls = 0
 
-        # Inject theme constants
         load_custom_css()
 
         self.now_playing = NowPlayingPanel(self)
@@ -80,19 +82,15 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         # user closed since startup, so restore only on the first map.
         self._map_handler = self.connect("map", self._on_first_map)
 
-        # Runtime environment loops initialization parameters
         self._keep_running = True
-
-        # Fire monitoring loop threads
         threading.Thread(target=self._daemon_monitor_loop, daemon=True).start()
 
-        # Re-skin live when the system theme rewrites palette.sh
+        # re-skin live when the system theme rewrites palette.sh
         self._pal_reload_pending = False
         pal_file = Gio.File.new_for_path(palette.palette_path())
         self._pal_monitor = pal_file.monitor_file(Gio.FileMonitorFlags.NONE, None)
         self._pal_monitor.connect("changed", self._on_palette_changed)
 
-        # Connect focus destruction patterns
         self.connect("close-request", self.on_close_request)
 
     def _on_nameplate_pressed(self, gesture, n_press, _x, _y):
@@ -121,7 +119,7 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         self.station_list.refresh()
 
     def _on_palette_changed(self, monitor, file, other_file, event_type):
-        # Theme switchers rewrite/rename the file in bursts; debounce to one reload
+        # theme switchers rewrite the file in bursts; reload once
         if self._pal_reload_pending:
             return
         self._pal_reload_pending = True
@@ -130,8 +128,8 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
     def _reload_palette(self) -> bool:
         self._pal_reload_pending = False
         load_custom_css()
-        self.station_list.refresh()  # group headers bake palette hex into markup
-        self.now_playing.vol_meter.queue_draw()  # volume ramp re-reads palette on next draw
+        self.station_list.refresh()
+        self.now_playing.vol_meter.queue_draw()
         vis = self.panes.panel("visualizer")
         if vis is not None:
             vis.reload_palette()
@@ -142,9 +140,6 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         self.panes.shutdown()
 
     def _daemon_monitor_loop(self):
-        import time
-        from .. import metadata
-        from .. import fleet
         tick = 0
         remote = None
         while self._keep_running:

@@ -6,11 +6,11 @@ import hashlib
 import json
 import os
 import time
-from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from sqlch.core import accounts
+from sqlch.sources.base import read_env_file
 
 TIMEOUT = 6
 LIMIT = 25
@@ -54,13 +54,10 @@ def pi_credentials(env_file: str | None = None) -> tuple[str, str] | None:
     sec = os.environ.get("PODCASTINDEX_API_SECRET")
     if not (key and sec):
         try:
-            text = Path(env_file or DEFAULT_ENV_FILE).expanduser().read_text()
+            vals = read_env_file(env_file or DEFAULT_ENV_FILE)
         except OSError:
             return None
-        vals = dict(line.split("=", 1) for line in text.splitlines()
-                    if "=" in line and not line.lstrip().startswith("#"))
-        key = vals.get("PODCASTINDEX_API_KEY", "").strip().strip("\"'")
-        sec = vals.get("PODCASTINDEX_API_SECRET", "").strip().strip("\"'")
+        key, sec = vals.get("PODCASTINDEX_API_KEY"), vals.get("PODCASTINDEX_API_SECRET")
     return (key, sec) if key and sec else None
 
 

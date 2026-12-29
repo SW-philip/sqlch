@@ -2,7 +2,6 @@
 explained. Keys are checked against the service before they are saved."""
 
 import json
-import os
 from urllib.request import urlopen
 
 import gi
@@ -10,9 +9,10 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk
 
 from sqlch.core import accounts, spotify_auth
+from sqlch.core.handoff import Librespot
 from sqlch.sources import _podcast_dirs, jellyfin, source_config, spotify
 
-from .source_pane import _thread_run
+from .source_pane import thread_run
 
 SERVICES = (
     {"id": "spotify", "title": "SPOTIFY APP",
@@ -52,9 +52,8 @@ STATUS = {"app": "Set up here", "system": "Set up by this computer's configurati
 
 def player_status() -> str:
     """go-librespot pairing: 204 from /auth/code means nothing is waiting."""
-    base = (os.environ.get("SQLCH_LIBRESPOT_URL") or "http://localhost:3678").rstrip("/")
     try:
-        with urlopen(f"{base}/auth/code", timeout=2) as r:
+        with urlopen(f"{Librespot().base}/auth/code", timeout=2) as r:
             raw = r.read() if r.status == 200 else b""
     except OSError:
         return "The player isn't running"
@@ -94,7 +93,7 @@ def _button(text: str, clicked) -> Gtk.Button:
 
 
 class AccountsPane(Gtk.Box):
-    def __init__(self, on_changed=lambda: None, run_async=_thread_run, opener=open_uri):
+    def __init__(self, on_changed=lambda: None, run_async=thread_run, opener=open_uri):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         for side in ("start", "end", "top", "bottom"):
             getattr(self, f"set_margin_{side}")(8)
@@ -113,7 +112,7 @@ class AccountsPane(Gtk.Box):
                 self.append(self._spotify_player())
         self.refresh()
 
-    # --- building ---
+    # ---- building ----
 
     def _section(self, sid: str, title: str, help: str) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
@@ -166,7 +165,7 @@ class AccountsPane(Gtk.Box):
                       _button("Check again", self.check_player))
         return box
 
-    # --- state ---
+    # ---- state ----
 
     def on_shown(self):
         self.refresh()
@@ -194,7 +193,7 @@ class AccountsPane(Gtk.Box):
         self._changed()
         self.status[sid].set_text(text)
 
-    # --- actions ---
+    # ---- actions ----
 
     def save(self, sid: str):
         values = {n: e.get_text() for n, e in self.entries[sid].items()}

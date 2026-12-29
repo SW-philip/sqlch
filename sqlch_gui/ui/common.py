@@ -1,34 +1,30 @@
-"""Shared UI styling: generates and installs the flat, swaync-style stylesheet."""
+"""Builds and installs the app stylesheet from the palette."""
 
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk
 from .. import palette
+from .drawing import rgb
 
 _css_provider: Gtk.CssProvider | None = None
 
 
 def grip() -> Gtk.Label:
-    """Subtle drag-handle glyph; styled by .dock-grip."""
+    """The drag-handle glyph."""
     lbl = Gtk.Label(label="⋮⋮")
     lbl.add_css_class("dock-grip")
     return lbl
 
 
 def _hex_to_rgb(hex_val: str) -> str:
-    """Convert '#rrggbb' (or '#rgb') into a bare 'r, g, b' triple for rgba() strings."""
-    h = hex_val.lstrip('#')
-    if len(h) == 3:
-        h = ''.join(c * 2 for c in h)
-    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
-    return f"{r}, {g}, {b}"
+    """'#rrggbb' as the bare 'r, g, b' that rgba() takes."""
+    return ", ".join(str(round(c * 255)) for c in rgb(hex_val))
 
 
 def _build_css(colors: dict) -> str:
-    """Build the app stylesheet from a palette color dict. Pure — no display,
-    no side effects. Mirrors the vocabulary of ~/.config/swaync/style.css:
-    flat fills, a hairline border, one soft drop; the hard-offset shadow and
-    the faint fiber-noise live only on the outer .popup-window shell."""
+    """The stylesheet for a palette: flat fills, a hairline border and one soft
+    drop, as in ~/.config/swaync/style.css. Only the .popup-window shell gets
+    the fiber noise."""
     outline = colors.get('UMBRA', '#0f0e17')
     score = colors.get('LIGHT', '#e0def4')
     score_rgb = _hex_to_rgb(score)
@@ -50,32 +46,24 @@ def _build_css(colors: dict) -> str:
     a_drop = colors.get('UMBRA_A_DROP', '0.55')
     a_inset = colors.get('UMBRA_A_INSET_BOT', '0.30')
 
-    # Josefin Sans everywhere, same as the eww notification panel; the
-    # JetBrains Nerd Font stays as a glyph fallback for icons.
-    mono = '"Josefin Sans", "JetBrainsMono Nerd Font", "DejaVu Sans", sans-serif'
-    prop = mono  # kept as a separate name so a proportional face can be split out again
-    # Smallest label size. Below ~10px logical, glyphs land on fractional
-    # device pixels at 1.25x scale and strokes look broken; hierarchy below
-    # body text comes from caps, weight, spacing and color instead.
+    # same face as the eww panels; the Nerd Font is there for icon glyphs
+    font = '"Josefin Sans", "JetBrainsMono Nerd Font", "DejaVu Sans", sans-serif'
+    # Smallest label size: under ~10px, strokes break up at 1.25x scale. Below
+    # body text, hierarchy comes from caps, weight, spacing and color.
     small = "0.85em"
 
-    # Art-deco accent, shared with the eww panels: keylines, active tab and
-    # nameplate in MOON (eww's $accent), not neutral score-tinted hairlines.
-    root_rgb = _hex_to_rgb(accent)
-    hairline = f"1px solid rgba({root_rgb}, 0.35)"
-    # Now Playing card only: the plain hairline barely registers between
-    # DUSK/FADE fills that sit close in lightness on several palettes.
-    # A louder border (not a fill-color change) separates the player from
-    # the shell without touching text-bearing surfaces -- see
-    # docs/superpowers/specs/2026-09-17-sqlch-gui-depth-pass-design.md for
-    # why the fill-contrast route (a layer-contrast ladder) was rejected.
-    edge = f"2px solid rgba({root_rgb}, 0.55)"
+    accent_rgb = _hex_to_rgb(accent)
+    hairline = f"1px solid rgba({accent_rgb}, 0.35)"
+    # Now Playing card only: on several palettes DUSK and FADE are too close
+    # for a hairline to separate the card from the shell. Why not more fill
+    # contrast: docs/superpowers/specs/2026-09-17-sqlch-gui-depth-pass-design.md
+    edge = f"2px solid rgba({accent_rgb}, 0.55)"
     rule = f"1px solid rgba({score_rgb}, 0.13)"
     drop = f"0 2px 3px rgba({staff}, {a_drop})"
     recess = f"inset 0 2px 4px rgba({staff}, {a_inset})"
     press = f"inset 0 1px 3px rgba({staff}, 0.6)"
     shell_shadow = f"3px 4px 0 0 rgba({staff}, {a_drop})"
-    shell_keyline = f"inset 0 0 0 4px {wing}, inset 0 0 0 5px rgba({root_rgb}, 0.35)"
+    shell_keyline = f"inset 0 0 0 4px {wing}, inset 0 0 0 5px rgba({accent_rgb}, 0.35)"
 
     shell_noise = (
         "url(\"data:image/svg+xml;utf8,"
@@ -92,7 +80,7 @@ def _build_css(colors: dict) -> str:
     return f"""
     window {{
         background-color: transparent;
-        font-family: {mono};
+        font-family: {font};
         font-size: {colors.get('ARC', '12px')};
         color: {score};
     }}
@@ -102,7 +90,7 @@ def _build_css(colors: dict) -> str:
         background-image: {shell_noise};
         background-repeat: repeat;
         color: {score};
-        font-family: {mono};
+        font-family: {font};
         border-radius: 18px;
         border: 1px solid {accent};
         box-shadow: {shell_keyline}, {shell_shadow};
@@ -122,7 +110,7 @@ def _build_css(colors: dict) -> str:
         border: {edge};
         border-bottom-width: 0;
         box-shadow: none;
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-weight: 700;
         letter-spacing: 0.2em;
@@ -161,7 +149,7 @@ def _build_css(colors: dict) -> str:
     }}
 
     .corner-tag {{
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         font-size: {small};
         padding: 2px 6px;
@@ -200,7 +188,7 @@ def _build_css(colors: dict) -> str:
     }}
 
     .toast {{
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         font-size: {small};
         padding: 5px 10px;
@@ -212,7 +200,7 @@ def _build_css(colors: dict) -> str:
     }}
 
     .section-pill {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-weight: 700;
         padding: 2px 8px;
@@ -227,7 +215,7 @@ def _build_css(colors: dict) -> str:
         color: {outline};
     }}
     .row-btn {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         padding: 3px 6px;
         min-height: 0;
@@ -255,7 +243,7 @@ def _build_css(colors: dict) -> str:
     .list-header {{
         background-color: {stage};
         color: {score};
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         border-radius: 7px;
         padding: 5px 8px;
@@ -286,7 +274,7 @@ def _build_css(colors: dict) -> str:
     .station-freq {{
         color: {lyric};
         font-weight: 700;
-        font-family: {mono};
+        font-family: {font};
     }}
     .station-row.active .station-freq {{
         color: {hall};
@@ -311,10 +299,9 @@ def _build_css(colors: dict) -> str:
         background-image: none;
         color: {score};
         border: {edge};
-        /* The shell's hard offset (same as waybar / lock / greeter), with
-           margin reserving its footprint. Pressing trades the right/bottom
-           margin for left/top so the button lands on its shadow without
-           neighbors reflowing. */
+        /* The margin reserves the shadow's footprint; pressing moves it to
+           the other side, so the button lands on its shadow and nothing
+           around it reflows. */
         box-shadow: {shell_shadow};
         margin: 0 3px 4px 0;
         transition: margin 60ms ease-out, box-shadow 60ms ease-out;
@@ -339,35 +326,14 @@ def _build_css(colors: dict) -> str:
         color: {hall};
     }}
 
-    .meta-title {{
-        font-family: {prop};
-        font-size: 1.05em;
-        font-weight: 700;
-        color: {score};
-    }}
-    .meta-artist {{
-        font-family: {prop};
-        font-size: 0.9em;
-        color: {forte};
-    }}
     .meta-genre {{
-        font-family: {mono};
+        font-family: {font};
         font-size: 0.85em;
         color: {root};
     }}
 
-    .thread-label {{
-        font-family: {mono};
-        font-size: {small};
-        color: rgba({score_rgb}, 0.28);
-    }}
-    .thread-label.lit {{
-        color: {root};
-        font-weight: 700;
-    }}
-
     .tech-badge, .tag-chip {{
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         font-size: {small};
         background-color: {wing};
@@ -385,13 +351,9 @@ def _build_css(colors: dict) -> str:
     .tag-chip.country {{
         color: {sotto};
     }}
-    .tech-badge.rec-badge {{
-        background-color: {forte};
-        color: {hall};
-    }}
 
     .small-badge {{
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         font-size: {small};
         background-color: {dim};
@@ -407,7 +369,7 @@ def _build_css(colors: dict) -> str:
     }}
     .section-rule label {{
         color: {lyric};
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         font-size: {small};
         letter-spacing: 0.3em;
@@ -426,19 +388,11 @@ def _build_css(colors: dict) -> str:
         background: transparent;
     }}
 
-    .knob-tag {{
-        font-family: {mono};
-        font-weight: 700;
-        font-size: {small};
-        color: {rest};
-        letter-spacing: 0.05em;
-    }}
-
     .sq-header {{
         padding: 2px 2px 0 2px;
     }}
     .sq-nameplate {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-weight: 700;
         letter-spacing: 0.4em;
@@ -452,7 +406,7 @@ def _build_css(colors: dict) -> str:
         padding: 6px 8px 4px 10px;
     }}
     .dock-title {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-weight: 700;
         letter-spacing: 0.4em;
@@ -471,7 +425,7 @@ def _build_css(colors: dict) -> str:
         color: {score};
     }}
     .dock-grip {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         color: {rest};
         opacity: 0.5;
@@ -483,9 +437,6 @@ def _build_css(colors: dict) -> str:
     .dock-handle:hover .dock-grip {{
         color: {score};
         opacity: 1;
-    }}
-    .popup-window.dock-flash {{
-        box-shadow: 0 0 0 2px {score}, 0 0 12px 2px rgba({root_rgb}, 0.7), {shell_shadow};
     }}
     .popup-window.dock-max {{
         border-radius: 12px;
@@ -506,7 +457,7 @@ def _build_css(colors: dict) -> str:
         border-top: {hairline};
     }}
     .vis-label {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-weight: 700;
         letter-spacing: 0.3em;
@@ -537,14 +488,14 @@ def _build_css(colors: dict) -> str:
     }}
     .sq-track {{
         padding: 2px 0 1px 0;
-        font-family: {prop};
+        font-family: {font};
         font-size: 1.1em;
         font-weight: 700;
         color: {score};
     }}
     .sq-station {{
         padding: 1px 0 2px 0;
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-style: italic;
         color: {lyric};
@@ -553,7 +504,7 @@ def _build_css(colors: dict) -> str:
         border-bottom: 2px solid {accent};
     }}
     .sq-source-row {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         letter-spacing: 0.1em;
         color: {lyric};
@@ -580,7 +531,7 @@ def _build_css(colors: dict) -> str:
     }}
     .context-menu label {{
         color: {score};
-        font-family: {mono};
+        font-family: {font};
         font-size: 0.85em;
         font-weight: 700;
         margin-top: 4px;
@@ -651,7 +602,7 @@ def _build_css(colors: dict) -> str:
         background-image: none;
         background-color: {wing};
         color: {score};
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
     }}
     .search-btn:hover {{
@@ -667,7 +618,7 @@ def _build_css(colors: dict) -> str:
         background-image: none;
         background-color: {wing};
         color: {lyric};
-        font-family: {mono};
+        font-family: {font};
         font-weight: 700;
         font-size: {small};
     }}
@@ -690,7 +641,7 @@ def _build_css(colors: dict) -> str:
         opacity: 0.5;
     }}
     .info-line {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         font-weight: 700;
         color: {lyric};
@@ -712,14 +663,14 @@ def _build_css(colors: dict) -> str:
         min-height: 0;
         min-width: 0;
         padding: 0 5px;
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         color: {rest};
         background: transparent;
         box-shadow: none;
     }}
     .seek-time {{
-        font-family: {mono};
+        font-family: {font};
         font-size: {small};
         color: {rest};
     }}

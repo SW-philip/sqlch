@@ -1,10 +1,10 @@
-"""Network Radio-Browser directory scanning interface."""
+"""Radio pane's Discover: RadioBrowser search and genre browsing."""
 
 import html
 import threading
+
 from gi.repository import Gtk, GLib
-from .. import radiobrowser
-from .. import library
+from .. import library, radiobrowser
 from .banner import RibbonBanner, PennantTag
 
 GENRE_TAGS = ["Jazz", "News", "Rock", "Electronic", "Classical", "Talk", "Ambient", "Sports", "80s"]
@@ -25,9 +25,8 @@ class DiscoverPanel(Gtk.Box):
         self._search_gen = 0
         self._load_more_row: Gtk.Widget | None = None
 
-        # Execution query controls
         search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        self.ent_query = Gtk.Entry(placeholder_text="Search worldwide directory...")
+        self.ent_query = Gtk.Entry(placeholder_text="Search RadioBrowser…")
         self.ent_query.set_hexpand(True)
         self.ent_query.add_css_class("field-entry")
         self.ent_query.connect("activate", self.on_search)
@@ -40,12 +39,10 @@ class DiscoverPanel(Gtk.Box):
         search_box.append(btn_go)
         self.append(search_box)
 
-        # Scoped Container for Category Discovery
         self.discovery_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         self.browse_title = RibbonBanner("Browse Categories", gold=True)
         self.discovery_container.append(self.browse_title)
 
-        # Genre browse grid
         self.tag_grid = Gtk.FlowBox()
         self.tag_grid.set_selection_mode(Gtk.SelectionMode.NONE)
         self.tag_grid.set_max_children_per_line(4)
@@ -60,7 +57,6 @@ class DiscoverPanel(Gtk.Box):
         self.discovery_container.append(self.tag_grid)
         self.append(self.discovery_container)
 
-        # Reset active selection banner
         self.reset_banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.reset_banner.set_visible(False)
         self.lbl_active_filter = Gtk.Label(xalign=0.0)
@@ -68,14 +64,13 @@ class DiscoverPanel(Gtk.Box):
 
         btn_clear = Gtk.Button(icon_name="edit-clear-symbolic")
         btn_clear.add_css_class("tag-chip")
-        btn_clear.set_tooltip_text("Clear filter and show directories")
+        btn_clear.set_tooltip_text("Back to categories")
         btn_clear.connect("clicked", self.reset_discovery_view)
 
         self.reset_banner.append(self.lbl_active_filter)
         self.reset_banner.append(btn_clear)
         self.append(self.reset_banner)
 
-        # Output catalog matrix viewport
         scroll = Gtk.ScrolledWindow()
         scroll.set_vexpand(True)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -98,7 +93,7 @@ class DiscoverPanel(Gtk.Box):
         self._load_more_row = None
 
         self.discovery_container.set_visible(False)
-        label = "Search Query" if kind == "name" else "Active Genre"
+        label = "Search" if kind == "name" else "Genre"
         self.lbl_active_filter.set_markup(
             f"{label}: <b>{html.escape(term)}</b>"
         )
@@ -181,7 +176,7 @@ class DiscoverPanel(Gtk.Box):
             row.append(rate_lbl)
 
         btn_import = Gtk.Button(icon_name="bookmark-new-symbolic")
-        btn_import.set_tooltip_text("Import into local station library")
+        btn_import.set_tooltip_text("Add to library")
         btn_import.connect("clicked", lambda b, st=r: self.on_import(st))
         row.append(btn_import)
         return row
@@ -198,7 +193,7 @@ class DiscoverPanel(Gtk.Box):
             self._load_more_row = None
 
         if offset == 0 and not results:
-            lbl = Gtk.Label(label="No stations matched query parameters.")
+            lbl = Gtk.Label(label="No stations found.")
             lbl.set_margin_top(12)
             self.results_box.append(lbl)
             return False

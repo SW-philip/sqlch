@@ -1,18 +1,18 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
-import subprocess
 from pathlib import Path
+from typing import NoReturn
 from urllib.parse import urlparse
 
-from sqlch.core import player, library, discover, playqueue
-from sqlch.core import client
-from sqlch.core.urlcheck import is_stream_url
+from sqlch.core import client, discover, library, player, playqueue
 from sqlch.core.daemon import run_daemon
+from sqlch.core.urlcheck import is_stream_url
 
 HELP = (
-    'sqlch — radio + metadata orchestrator\n'
+    'sqlch — radio, podcasts, video and music from one daemon\n'
     '\n'
     'Usage:\n'
     '  sqlch daemon\n'
@@ -21,14 +21,15 @@ HELP = (
     '  sqlch play-last\n'
     '  sqlch pause\n'
     '  sqlch stop\n'
-    '  sqlch record [--full|--track]   (start; shows status if active)\n'
+    '  sqlch next | prev                (the queue or your stations)\n'
+    '  sqlch record [--full|--track]    (start; shows status if active)\n'
     '  sqlch record stop\n'
     '  sqlch tui\n'
     '\n'
     'Library:\n'
     '  sqlch list\n'
     '  sqlch info <id>\n'
-    '  sqlch add <url>\n'
+    '  sqlch add <number|name>          (from the last search)\n'
     '  sqlch edit <id>\n'
     '  sqlch rm <id>\n'
     '\n'
@@ -67,11 +68,27 @@ def main():
     dispatch_command(cmd, args)
 
 
+def _fail(msg) -> NoReturn:
+    print(f'sqlch: {msg}', file=sys.stderr)
+    sys.exit(1)
+
+
+def _usage(text: str) -> NoReturn:
+    print(f'usage: {text}', file=sys.stderr)
+    sys.exit(2)
+
+
+def _search_result(number: str) -> dict:
+    """The 1-based result of the last search."""
+    results = discover.load_last_search()
+    idx = int(number) - 1
+    if not 0 <= idx < len(results):
+        _fail(f'no result {number} in the last search')
+    return results[idx]
+
+
 def daemon_call(payload: dict):
-    """
-    Send command to daemon if available.
-    Returns response dict or None if daemon not running.
-    """
+    """The daemon's reply, or None if it isn't running."""
     if not client.daemon_available():
         return None
     return client.send(payload)
@@ -84,7 +101,7 @@ def status():
     return player.status_string()
 
 
-SPOTIFY_LOGIN_USAGE = 'usage: sqlch spotify-login [--port N]'
+SPOTIFY_LOGIN_USAGE = 'sqlch spotify-login [--port N]'
 
 
 def _valid_port(port: int) -> bool:
@@ -106,24 +123,20 @@ def spotify_login_cmd(args: list[str]) -> None:
         except ValueError:
             port = 0
         if not _valid_port(port):
-            print(SPOTIFY_LOGIN_USAGE, file=sys.stderr)
-            sys.exit(2)
+            _usage(SPOTIFY_LOGIN_USAGE)
     else:
-        print(SPOTIFY_LOGIN_USAGE, file=sys.stderr)
-        sys.exit(2)
+        _usage(SPOTIFY_LOGIN_USAGE)
     cid = spotify.client_id()
     if cid is None:
-        print('sqlch: no Spotify credentials; put SPOTIFY_CLIENT_ID and '
-              f'SPOTIFY_CLIENT_SECRET in {spotify.DEFAULT_ENV_FILE}', file=sys.stderr)
-        sys.exit(1)
+        _fail('no Spotify credentials; put SPOTIFY_CLIENT_ID and '
+              f'SPOTIFY_CLIENT_SECRET in {spotify.DEFAULT_ENV_FILE}')
     try:
         spotify_auth.login(cid, port)
     except KeyboardInterrupt:
         print('sqlch: login cancelled', file=sys.stderr)
         sys.exit(130)
     except spotify_auth.AuthError as e:
-        print(f'sqlch: spotify login failed: {e}', file=sys.stderr)
-        sys.exit(1)
+        _fail(f'spotify login failed: {e}')
     print('sqlch: logged in to Spotify')
 
 
@@ -133,18 +146,16 @@ def spotify_logout_cmd() -> None:
     print('sqlch: logged out of Spotify')
 
 
-QUEUE_USAGE = 'usage: sqlch queue [list | add <id|name|url> | clear]'
-MODE_USAGE = 'usage: sqlch mode [radio|media]'
+QUEUE_USAGE = 'sqlch queue [list | add <id|name|url> | clear]'
+MODE_USAGE = 'sqlch mode [radio|media]'
 
 
 def _queue_call(payload: dict) -> None:
     resp = daemon_call(payload)
     if resp is None:
-        print('sqlch: daemon not running', file=sys.stderr)
-        sys.exit(1)
+        _fail('daemon not running')
     if not resp.get('ok', True):
-        print(f"sqlch: {resp.get('error') or 'daemon refused'}", file=sys.stderr)
-        sys.exit(1)
+        _fail(resp.get('error') or 'daemon refused')
 
 
 def queue_cmd(args: list[str]) -> None:
@@ -163,20 +174,17 @@ def queue_cmd(args: list[str]) -> None:
     if sub == 'add':
         query = ' '.join(args[1:]).strip()
         if not query:
-            print(QUEUE_USAGE, file=sys.stderr)
-            sys.exit(2)
+            _usage(QUEUE_USAGE)
         st = library.find_station(query)
         if st is None and is_stream_url(query):
             st = {'name': query, 'url': query}
         if st is None:
-            print(f'sqlch: no station or stream called {query!r}', file=sys.stderr)
-            sys.exit(1)
+            _fail(f'no station or stream called {query!r}')
         _queue_call({'cmd': 'queue_add', 'kind': 'station',
                      'payload': {'id': st.get('id'), 'name': st.get('name'),
                                  'url': st.get('url')}})
         return
-    print(QUEUE_USAGE, file=sys.stderr)
-    sys.exit(2)
+    _usage(QUEUE_USAGE)
 
 
 def mode_cmd(args: list[str]) -> None:
@@ -184,8 +192,7 @@ def mode_cmd(args: list[str]) -> None:
         print(playqueue.read()['mode'])
         return
     if len(args) != 1 or args[0] not in playqueue.MODES:
-        print(MODE_USAGE, file=sys.stderr)
-        sys.exit(2)
+        _usage(MODE_USAGE)
     _queue_call({'cmd': 'set_mode', 'mode': args[0]})
 
 
@@ -195,8 +202,7 @@ def dispatch_command(cmd: str, args: list[str]) -> None:
         return
     if cmd == 'spotify-logout':
         if args:
-            print('usage: sqlch spotify-logout', file=sys.stderr)
-            sys.exit(2)
+            _usage('sqlch spotify-logout')
         spotify_logout_cmd()
         return
     if cmd == 'queue':
@@ -223,7 +229,7 @@ def dispatch_command(cmd: str, args: list[str]) -> None:
             if st:
                 player.play_station(st)
             else:
-                print('sqlch: no last played station', file=sys.stderr)
+                _fail('no last played station')
         return
     if cmd == 'play':
         play_cmd(args)
@@ -253,45 +259,25 @@ def dispatch_command(cmd: str, args: list[str]) -> None:
         record_cmd(args)
         return
     if cmd == 'next':
-        if daemon_call({'cmd': 'next'}) is None:
-            print("sqlch: daemon not running")
+        _queue_call({'cmd': 'next'})
         return
     if cmd == 'prev':
-        if daemon_call({'cmd': 'prev'}) is None:
-            print("sqlch: daemon not running")
+        _queue_call({'cmd': 'prev'})
         return
-    print(f'Unknown command: {cmd}', file=sys.stderr)
-    sys.exit(1)
+    _fail(f'unknown command: {cmd}')
 
 
 def play_cmd(args: list[str]) -> None:
     if not args:
-        print('Usage: sqlch play <id|name|index|url>', file=sys.stderr)
-        sys.exit(1)
+        _usage('sqlch play <id|name|index|url>')
     arg = args[0]
     resp = daemon_call({'cmd': 'play', 'query': arg})
     if resp:
         if not resp.get('ok'):
-            print(resp.get('error', 'play failed'), file=sys.stderr)
-            sys.exit(1)
+            _fail(resp.get('error', 'play failed'))
         return
     if arg.isdigit():
-        results = discover.load_last_search()
-        idx = int(arg) - 1
-        if not results or idx < 0 or idx >= len(results):
-            print('Play index out of range.', file=sys.stderr)
-            sys.exit(1)
-        st = results[idx]
-        tags = st.get('tags') or []
-        if isinstance(tags, str):
-            tags = [t.strip() for t in tags.split(',') if t.strip()]
-        station = library.add_station(
-            name=st.get('name') or 'unknown',
-            url=st.get('url'),
-            tags=tags,
-            allow_existing=True,
-        )
-        player.play_station(station)
+        player.play_station(library.add_discovered_station(_search_result(arg)))
         return
     station = library.find_station(arg)
     if station:
@@ -305,8 +291,7 @@ def play_cmd(args: list[str]) -> None:
         )
         player.play_station(station)
         return
-    print(f'Could not resolve station: {arg}', file=sys.stderr)
-    sys.exit(1)
+    _fail(f'no station or stream called {arg!r}')
 
 
 def list_cmd() -> None:
@@ -320,69 +305,44 @@ def list_cmd() -> None:
 
 def info_cmd(args: list[str]) -> None:
     if not args:
-        print('Usage: sqlch info <station-id>', file=sys.stderr)
-        sys.exit(1)
+        _usage('sqlch info <station-id>')
     st = library.find_station(args[0])
     if not st:
-        print('Station not found.', file=sys.stderr)
-        sys.exit(1)
+        _fail('station not found')
     print(json.dumps(st, indent=2))
 
 
 def add_cmd(args: list[str]) -> None:
     if not args:
-        print("Usage: sqlch add <number|name>")
-        return
-
-    query = " ".join(args)
-
+        _usage('sqlch add <number|name>')
+    query = ' '.join(args)
     results = discover.load_last_search()
     if not results:
-        print("No recent search results found. Run `sqlch search` first.")
-        return
-
+        _fail('nothing to add from; run `sqlch search` first')
     if query.isdigit():
-        idx = int(query) - 1
-        if idx < 0 or idx >= len(results):
-            print("Invalid selection number.")
-            return
-        chosen = results[idx]
+        chosen = _search_result(query)
     else:
         q = query.lower()
-        matches = [r for r in results if q in (r.get("name") or "").lower()]
-
+        matches = [r for r in results if q in (r.get('name') or '').lower()]
         if not matches:
-            print(f"No match found for '{query}'.")
-            return
-
+            _fail(f'no result called {query!r} in the last search')
         if len(matches) > 1:
-            print("Multiple matches found:")
-            for i, m in enumerate(matches, 1):
-                print(f"  {i}. {m['name']}")
-            print("Be more specific.")
-            return
-
+            names = ''.join(f"\n  {m['name']}" for m in matches)
+            _fail(f'{query!r} matches more than one result:{names}')
         chosen = matches[0]
-
-    name = chosen.get("name")
-    url = chosen.get("url")
-
-    if not url:
-        print("Selected station has no valid URL.")
-        return
-
-    st = library.add_station(name=name, url=url)
+    try:
+        st = library.add_station(name=chosen.get('name') or 'Unknown', url=chosen.get('url'))
+    except ValueError as e:
+        _fail(e)
     print(f"Added: {st['name']}")
 
 
 def edit_cmd(args: list[str]) -> None:
     if not args:
-        print('Usage: sqlch edit <station-id>', file=sys.stderr)
-        sys.exit(1)
+        _usage('sqlch edit <station-id>')
     st = library.find_station(args[0])
     if not st:
-        print('Station not found.', file=sys.stderr)
-        sys.exit(1)
+        _fail('station not found')
     editor = os.environ.get('EDITOR') or os.environ.get('VISUAL') or 'nano'
     with tempfile.NamedTemporaryFile('w+', suffix='.json', delete=False) as tf:
         json.dump(st, tf, indent=2)
@@ -396,19 +356,16 @@ def edit_cmd(args: list[str]) -> None:
 
 def rm_cmd(args: list[str]) -> None:
     if not args:
-        print('Usage: sqlch rm <station-id>', file=sys.stderr)
-        sys.exit(1)
+        _usage('sqlch rm <station-id>')
     if library.remove_station(args[0]):
         print('Removed.')
     else:
-        print('Station not found.', file=sys.stderr)
-        sys.exit(1)
+        _fail('station not found')
 
 
 def search_cmd(args: list[str]) -> None:
     if not args:
-        print('Usage: sqlch search <query>', file=sys.stderr)
-        sys.exit(1)
+        _usage('sqlch search <query>')
     results = discover.search(' '.join(args))
     discover.save_last_search(results)
     if not results:
@@ -426,21 +383,16 @@ def record_cmd(args: list[str]) -> None:
     if args and args[0] == 'stop':
         resp = daemon_call({'cmd': 'record', 'action': 'stop'})
         if resp is None:
-            print('sqlch: daemon not running (recording requires the daemon)',
-                  file=sys.stderr)
-            sys.exit(1)
+            _fail('daemon not running (recording needs it)')
         if not resp.get('ok'):
-            print(resp.get('error', 'record stop failed'), file=sys.stderr)
-            sys.exit(1)
+            _fail(resp.get('error', 'record stop failed'))
         print('Recording stopped.')
         return
 
     mode = 'track' if '--track' in args else 'full'
     status_resp = daemon_call({'cmd': 'record', 'action': 'status'})
     if status_resp is None:
-        print('sqlch: daemon not running (recording requires the daemon)',
-              file=sys.stderr)
-        sys.exit(1)
+        _fail('daemon not running (recording needs it)')
 
     rec = status_resp.get('recording') or {}
     if rec.get('active'):
@@ -452,31 +404,23 @@ def record_cmd(args: list[str]) -> None:
 
     resp = daemon_call({'cmd': 'record', 'action': 'start', 'mode': mode})
     if not resp or not resp.get('ok'):
-        print((resp or {}).get('error', 'record failed'), file=sys.stderr)
-        sys.exit(1)
+        _fail((resp or {}).get('error', 'record failed'))
     st = (resp.get('recording') or {}).get('station')
     print(f"● recording ({mode})" + (f": {st}" if st else ""))
 
 
 def preview_cmd(args: list[str]) -> None:
     if not args:
-        print('Usage: sqlch preview <index|url>', file=sys.stderr)
-        sys.exit(1)
+        _usage('sqlch preview <index|url>')
     arg = args[0]
     resp = daemon_call({'cmd': 'preview', 'url': arg})
     if resp:
         return
     if arg.isdigit():
-        results = discover.load_last_search()
-        idx = int(arg) - 1
-        if not results or idx < 0 or idx >= len(results):
-            print('Preview index out of range.', file=sys.stderr)
-            sys.exit(1)
-        url = results[idx]['url']
+        url = _search_result(arg)['url']
     else:
         url = arg
     try:
         player.preview(url)
     except ValueError as e:
-        print(f'sqlch: {e}', file=sys.stderr)
-        sys.exit(1)
+        _fail(e)

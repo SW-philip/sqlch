@@ -1,5 +1,6 @@
-"""Spotify catalog browsing and search with app (client-credentials) access.
-Playback is handed to the Spotify desktop app, see sqlch/core/handoff.py."""
+"""Spotify search and browsing: the catalog with the app's own keys, playlists
+and followed artists after `sqlch spotify-login`. go-librespot or the Spotify
+desktop app does the playing, see sqlch/core/handoff.py."""
 
 import base64
 import html
@@ -7,21 +8,21 @@ import json
 import os
 import re
 import time
-from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from sqlch.core.paths import cache_dir, write_private
 from sqlch.core import accounts, spotify_auth
+from sqlch.core.paths import cache_dir, write_private
 from sqlch.sources import source_config
-from sqlch.sources.base import Target, make_item
+from sqlch.sources.base import Target, make_item, read_env_file
 
 NAME = "spotify"
 TITLE = "SPOTIFY"
 LABEL = "Spotify"
 HINT = ("Set it up in Sources > Accounts, or put SPOTIFY_CLIENT_ID and "
-        "SPOTIFY_CLIENT_SECRET in /run/secrets/spotify_env. Needs go-librespot or the Spotify desktop app to play. "
+        "SPOTIFY_CLIENT_SECRET in /run/secrets/spotify_env. "
+        "Needs go-librespot or the Spotify desktop app to play. "
         "Run `sqlch spotify-login` to see your playlists and followed artists.")
 
 DEFAULT_ENV_FILE = "/run/secrets/spotify_env"
@@ -40,14 +41,6 @@ PLAY_MODES = (("Play album", "album"), ("Play radio", "radio"))
 _ID = re.compile(r"^[A-Za-z0-9]+$")
 
 
-def _api() -> str:
-    return os.environ.get("SQLCH_SPOTIFY_BASE", "https://api.spotify.com/v1")
-
-
-def _auth_base() -> str:
-    return os.environ.get("SQLCH_SPOTIFY_AUTH_BASE", "https://accounts.spotify.com")
-
-
 def _credentials() -> tuple[str, str] | None:
     stored = accounts.get(NAME)
     if stored:
@@ -55,15 +48,12 @@ def _credentials() -> tuple[str, str] | None:
     cid, sec = os.environ.get("SPOTIFY_CLIENT_ID"), os.environ.get("SPOTIFY_CLIENT_SECRET")
     if not (cid and sec):
         cfg = source_config(NAME)
-        path = Path((cfg.get("env_file") if isinstance(cfg, dict) else None)
-                    or DEFAULT_ENV_FILE).expanduser()
+        env_file = cfg.get("env_file") if isinstance(cfg, dict) else None
         try:
-            vals = dict(line.split("=", 1) for line in path.read_text().splitlines()
-                        if "=" in line and not line.lstrip().startswith("#"))
+            vals = read_env_file(env_file or DEFAULT_ENV_FILE)
         except OSError:
             return None
-        cid = vals.get("SPOTIFY_CLIENT_ID", "").strip().strip("\"'")
-        sec = vals.get("SPOTIFY_CLIENT_SECRET", "").strip().strip("\"'")
+        cid, sec = vals.get("SPOTIFY_CLIENT_ID"), vals.get("SPOTIFY_CLIENT_SECRET")
     return (cid, sec) if cid and sec else None
 
 
@@ -94,7 +84,7 @@ def _token() -> str:
     if creds is None:
         raise RuntimeError("spotify credentials missing")
     basic = base64.b64encode(f"{creds[0]}:{creds[1]}".encode()).decode()
-    req = Request(f"{_auth_base()}/api/token", data=b"grant_type=client_credentials",
+    req = Request(f"{spotify_auth.auth_base()}/api/token", data=b"grant_type=client_credentials",
                   headers={"Authorization": f"Basic {basic}"})
     with urlopen(req, timeout=TIMEOUT) as r:
         tok = json.loads(r.read())
@@ -114,7 +104,7 @@ def _bearer() -> str:
 
 
 def _get(path: str, params: dict | None = None) -> dict:
-    url = _api() + path + (f"?{urlencode(params)}" if params else "")
+    url = spotify_auth.api_base() + path + (f"?{urlencode(params)}" if params else "")
     req = Request(url, headers={"Authorization": f"Bearer {_bearer()}"})
     with urlopen(req, timeout=TIMEOUT) as r:
         return json.loads(r.read())
@@ -122,7 +112,7 @@ def _get(path: str, params: dict | None = None) -> dict:
 
 def _send(method: str, path: str, params: dict) -> None:
     """A user-scoped write; Spotify answers these with an empty body."""
-    url = _api() + path + f"?{urlencode(params)}"
+    url = spotify_auth.api_base() + path + f"?{urlencode(params)}"
     req = Request(url, data=b"", method=method,
                   headers={"Authorization": f"Bearer {_bearer()}"})
     try:

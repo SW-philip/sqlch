@@ -108,9 +108,9 @@ def check(service: str, values: dict) -> None:
 
 
 def _check_spotify(v: dict) -> None:
-    from sqlch.sources import spotify
+    from sqlch.core import spotify_auth
     basic = base64.b64encode(f"{v['client_id']}:{v['client_secret']}".encode()).decode()
-    _request(Request(f"{spotify._auth_base()}/api/token",
+    _request(Request(f"{spotify_auth.auth_base()}/api/token",
                      data=urlencode({"grant_type": "client_credentials"}).encode(),
                      headers={"Authorization": f"Basic {basic}"}), "Spotify")
 

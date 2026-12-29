@@ -8,7 +8,6 @@ from pathlib import Path
 from sqlch.core.paths import data_dir
 from sqlch.core.urlcheck import require_stream_url
 
-APP_NAME = "sqlch"
 LIBRARY_VERSION = 1
 
 
@@ -16,9 +15,7 @@ def _library_path() -> Path:
     return data_dir() / "library.json"
 
 
-# ------------------------------------------------------------
-# Helpers
-# ------------------------------------------------------------
+# ---- helpers ----
 
 def _now() -> int:
     return int(time.time())
@@ -91,9 +88,7 @@ def last_played_station() -> dict | None:
     return max(played, key=lambda s: s["last_played"]) if played else None
 
 
-# ------------------------------------------------------------
-# Public API
-# ------------------------------------------------------------
+# ---- public API ----
 
 def load() -> dict:
     path = _library_path()

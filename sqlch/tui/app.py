@@ -1,5 +1,3 @@
-# sqlch/sqlch/tui/app.py
-
 import threading
 
 from textual.app import App, ComposeResult
@@ -13,8 +11,7 @@ from sqlch.core import player, library
 from sqlch.core.player import now_playing_info
 
 
-# Sqrlch mascot: a squirrel wearing headphones.
-# Rendered dim at the foot of the sidebar as a watermark.
+# a squirrel wearing headphones, dimmed at the foot of the sidebar
 _MASCOT = (
     "   (\\  /)\n"
     "  =( o.o)=\n"
@@ -160,8 +157,8 @@ class SQLCH(App):
         Binding("s",      "stop",            "Stop"),
         Binding("p",      "preview",         "Preview"),
         Binding("enter",  "play",            "Play"),
-        Binding("a",      "add",             "Add Selected"),
-        Binding("r",      "refresh_library", "Refresh Library"),
+        Binding("a",      "add",             "Add selected"),
+        Binding("r",      "refresh_library", "Refresh library"),
     ]
 
     query: reactive[str] = reactive("")
@@ -256,7 +253,7 @@ class SQLCH(App):
 
         self.call_from_thread(_apply)
 
-    # ── transport ─────────────────────────────────────────────────────────────
+    # ---- transport ----
 
     def action_pause(self) -> None:
         player.pause()
@@ -267,29 +264,22 @@ class SQLCH(App):
         self.set_status("Stopped.")
 
     def action_preview(self) -> None:
-        idx = self.results.highlighted
-        if idx is None or idx < 0:
-            self.set_status("Highlight a search result to preview.")
+        st = self._highlighted()
+        if st is None:
             return
-        try:
-            url = list(self._discover_results)[idx]
-        except IndexError:
-            self.set_status("Selection out of range.")
-            return
-        st = self._discover_results.get(url)
-        name = st.get("name", "Unknown") if st else "Unknown"
+        name = st.get("name") or "Unknown"
         currently = player.current()
-        player.preview(url, duration=10)
+        player.preview(st["url"], duration=10)
         if currently:
             self.set_status(f"Ducking & previewing (10s): {name}")
         else:
             self.set_status(f"Previewing (10s): {name}")
 
     def action_play(self) -> None:
-        self._with_selected_station(
-            lambda url, st: player.play_station(library.add_discovered_station(st)),
-            "Playing",
-        )
+        st = self._highlighted()
+        if st is not None:
+            player.play_station(library.add_discovered_station(st))
+            self.set_status(f"Playing: {st.get('name') or 'Unknown'}")
 
     def action_add(self) -> None:
         urls = list(self.results.selected)
@@ -302,22 +292,13 @@ class SQLCH(App):
                 library.add_discovered_station(st)
         self.set_status(f"Added {len(urls)} station(s).")
 
-    def _with_selected_station(self, fn, verb: str) -> None:
+    def _highlighted(self) -> dict | None:
         idx = self.results.highlighted
-        if idx is None or idx < 0:
-            self.set_status("No result highlighted.")
-            return
-        try:
-            url = list(self._discover_results)[idx]
-        except IndexError:
-            self.set_status("Selection out of range.")
-            return
-        st = self._discover_results.get(url)
-        if not st:
-            self.set_status("Internal error.")
-            return
-        fn(url, st)
-        self.set_status(f"{verb}: {st.get('name', 'Unknown')}")
+        stations = list(self._discover_results.values())
+        if idx is None or not 0 <= idx < len(stations):
+            self.set_status("Highlight a search result first.")
+            return None
+        return stations[idx]
 
     def set_status(self, msg: str) -> None:
         self.status.update(msg)

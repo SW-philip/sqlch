@@ -3,7 +3,6 @@ from __future__ import annotations
 import html
 import json
 import os
-import shutil
 import socket
 import subprocess
 import threading
@@ -13,13 +12,13 @@ from typing import Any
 
 from sqlch.core import enrich, handoff, library, notify
 from sqlch.core.paths import runtime_dir
+from sqlch.core.tracks import split_title
 from sqlch.core.urlcheck import is_stream_url, require_stream_url
 from sqlch.sources.base import make_item
+from sqlch.sources.youtube import ytdlp_path
 
 
-# ------------------------------------------------------------
-# Runtime + mpv plumbing
-# ------------------------------------------------------------
+# ---- runtime + mpv plumbing ----
 
 def mpv_socket() -> Path:
     return runtime_dir() / "mpv.sock"
@@ -33,15 +32,7 @@ def mpris_plugin() -> str | None:
     return os.environ.get("SQLCH_MPRIS_PLUGIN")
 
 
-def _need_env(name: str, value: str | None) -> str:
-    if not value:
-        raise RuntimeError(f"{name} is not set. (Expected Nix wrapper to export it.)")
-    return value
-
-
-# ------------------------------------------------------------
-# State
-# ------------------------------------------------------------
+# ---- state ----
 
 _current: dict[str, Any] | None = None
 _handoff_seen_playing = False  # the current handoff item was observed playing
@@ -55,9 +46,7 @@ _icy_log: list[tuple[float, str]] = []
 _ICY_LOG_MAX = 500
 
 
-# ------------------------------------------------------------
-# MPV IPC helpers
-# ------------------------------------------------------------
+# ---- mpv IPC ----
 
 def _mpv_ipc(cmd: dict[str, Any], timeout: float = 0.5) -> dict[str, Any] | None:
     sock = mpv_socket()
@@ -108,12 +97,9 @@ def _wait_for_ipc(timeout: float = 2.0) -> bool:
     return False
 
 
-# ------------------------------------------------------------
-# Volume fade
-# ------------------------------------------------------------
+# ---- volume fade ----
 
 def _fade_volume(target: int, steps: int = 20, duration: float = 1.0) -> None:
-    """Gradually fade the main mpv volume to target over duration seconds."""
     current_vol = mpv_get("volume")
     if current_vol is None:
         return
@@ -126,9 +112,7 @@ def _fade_volume(target: int, steps: int = 20, duration: float = 1.0) -> None:
         time.sleep(delay)
 
 
-# ------------------------------------------------------------
-# Metadata / enrichment
-# ------------------------------------------------------------
+# ---- metadata / enrichment ----
 
 def mpv_set_metadata(key: str, value: Any) -> None:
     if value is None:
@@ -137,16 +121,7 @@ def mpv_set_metadata(key: str, value: Any) -> None:
 
 
 def _parse_icy(title: str) -> tuple[str | None, str | None]:
-    if not title:
-        return None, None
-    title = html.unescape(title)
-    if " - " in title:
-        artist, track = title.split(" - ", 1)
-    elif "-" in title:
-        artist, track = title.split("-", 1)
-    else:
-        return None, title.strip()
-    return artist.strip() or None, track.strip() or None
+    return split_title(html.unescape(title)) if title else (None, None)
 
 
 def _apply_enrichment_now(artist: str | None, track: str, station_name: str) -> None:
@@ -227,9 +202,7 @@ def _watch_metadata(station_name: str) -> None:
         time.sleep(0.5)
 
 
-# ------------------------------------------------------------
-# Process lifecycle
-# ------------------------------------------------------------
+# ---- process lifecycle ----
 
 def _send_quit() -> None:
     if not mpv_socket().exists():
@@ -275,7 +248,7 @@ HANDOFF_END_MARGIN = 1.0  # an external player this close to the end counts as f
 def _ytdl_path(url: str) -> str | None:
     if not url.startswith(("https://www.youtube.com/", "https://youtu.be/")):
         return None
-    return os.environ.get("SQLCH_YTDLP") or shutil.which("yt-dlp")
+    return ytdlp_path()
 
 
 def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
@@ -304,15 +277,15 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
         args.append(f"--start={float(start):.1f}")
     args += [f"--http-header-fields-append={h}" for h in headers]
     ytdl = _ytdl_path(url)
-    if not ytdl:
-        # only youtube links need yt-dlp; don't let it chew on arbitrary hosts
-        args.append("--ytdl=no")
     if ytdl:
         # mpv's ytdl hook only searches its own PATH, which the daemon's may lack
         args.append(f"--script-opts=ytdl_hook-ytdl_path={ytdl}")
         if video:
             # uncapped yt-dlp picks 4K/AV1, which software-decodes and drops frames on the surface
             args.append("--ytdl-format=bestvideo[height<=1080][vcodec!*=av01]+bestaudio/best[height<=1080]")
+    else:
+        # only youtube links need yt-dlp; don't let it chew on arbitrary hosts
+        args.append("--ytdl=no")
     if timeshift:
         args += [f"--cache-secs={TIMESHIFT_SECS}",
                  f"--demuxer-max-bytes={TIMESHIFT_BYTES}",
@@ -339,9 +312,7 @@ def _spawn_mpv(url: str, *, video: bool = False, preview: bool = False,
     threading.Thread(target=proc.wait, daemon=True).start()
 
 
-# ------------------------------------------------------------
-# Public API
-# ------------------------------------------------------------
+# ---- public API ----
 
 def stop(notify_user: bool = True) -> None:
     global _current, _preview_timer
@@ -549,10 +520,7 @@ def preview(url: str, duration: int = 10) -> None:
         stop(notify_user=False)
         _spawn_mpv(url, preview=True)
 
-        def _end_preview() -> None:
-            stop()
-
-        _preview_timer = threading.Timer(duration, _end_preview)
+        _preview_timer = threading.Timer(duration, stop)
         _preview_timer.daemon = True
         _preview_timer.start()
 
@@ -591,7 +559,7 @@ def current() -> dict[str, Any] | None:
 
 
 def now_playing_info() -> dict:
-    """Return structured now-playing info pulled from live MPV ICY metadata."""
+    """What is playing, with live ICY artist and track for a station."""
     _follow_handoff()
     if not mpv_socket().exists() and not (_current and _current.get("handoff")):
         return {"status": "stopped"}

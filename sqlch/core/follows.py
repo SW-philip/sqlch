@@ -6,12 +6,11 @@ the gui can read these files directly without a lock."""
 
 import json
 import logging
-import os
-import tempfile
 import threading
 import time
 
-from sqlch.core.paths import data_dir
+from sqlch.core.paths import data_dir, set_aside, write_private
+from sqlch.core.urlcheck import is_http
 
 log = logging.getLogger(__name__)
 
@@ -55,29 +54,12 @@ def _read_for_write(name: str) -> list:
     try:
         return _load(path)
     except ValueError as e:
-        bad = path.with_name(f"{path.name}.{time.strftime('%Y%m%d-%H%M%S')}.bad")
-        n = 1
-        while bad.exists():
-            bad = path.with_name(f"{path.name}.{time.strftime('%Y%m%d-%H%M%S')}-{n}.bad")
-            n += 1
-        log.error("%s is unreadable (%s); moving it to %s", path, e, bad.name)
-        os.replace(path, bad)
+        log.error("%s is unreadable (%s); moved to %s", path, e, set_aside(path).name)
         return []
 
 
 def _write(name: str, rows: list) -> None:
-    path = _path(name)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=name + ".")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(rows, f, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_private(_path(name), json.dumps(rows, indent=2))
 
 
 # ---- favorites ----
@@ -162,10 +144,6 @@ def record_seen(channel_id: str, video_id: str | None, checked: float) -> None:
 
 # ---- followed podcasts ----
 
-def _is_http(url) -> bool:
-    return isinstance(url, str) and url.startswith(("http://", "https://"))
-
-
 def _text(v) -> str | None:
     return v if isinstance(v, str) and v else None
 
@@ -175,7 +153,7 @@ def _strings(v) -> list[str]:
 
 
 def list_podcasts() -> list[dict]:
-    return [r for r in _read(PODCASTS) if isinstance(r, dict) and _is_http(r.get("feed_url"))]
+    return [r for r in _read(PODCASTS) if isinstance(r, dict) and is_http(r.get("feed_url"))]
 
 
 def followed_feeds() -> set[str]:
@@ -184,13 +162,13 @@ def followed_feeds() -> set[str]:
 
 def follow_podcast(item: dict) -> None:
     feed = item.get("feed_url")
-    if not _is_http(feed):
+    if not is_http(feed):
         raise ValueError("a followed podcast needs an http(s) feed_url")
     image = item.get("image")
     row = {"feed_url": feed, "title": _text(item.get("title")),
            "artist": _text(item.get("artist")), "genre": _text(item.get("genre")),
            "providers": _strings(item.get("providers")),
-           "image": image if _is_http(image) else None}
+           "image": image if is_http(image) else None}
     with _lock:
         rows = _read_for_write(PODCASTS)
         if any(isinstance(r, dict) and r.get("feed_url") == feed for r in rows):

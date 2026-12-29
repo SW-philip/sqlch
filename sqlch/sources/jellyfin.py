@@ -14,10 +14,10 @@ NAME = "jellyfin"
 TITLE = "JELLYFIN"
 LABEL = "Jellyfin"
 HINT = ("Create an API key in Jellyfin (Dashboard > API Keys) and enter it in "
-        "Sources > Accounts, or put it in "
-        "/run/secrets/jellyfin_api_key, or set sources.jellyfin.token_file")
+        "Sources > Accounts with your server's address. Or set "
+        "sources.jellyfin.server and put the key in /run/secrets/jellyfin_api_key "
+        "(or the file sources.jellyfin.token_file names)")
 
-DEFAULT_SERVER = "https://jellyfin.example"
 DEFAULT_TOKEN_FILE = "/run/secrets/jellyfin_api_key"
 TIMEOUT = 8
 SEARCH_LIMIT = 50
@@ -34,20 +34,23 @@ def _cfg() -> dict:
     return cfg if isinstance(cfg, dict) else {}
 
 
-_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
-
-
-def _server() -> str:
+def _address() -> str:
     # server and key come from the same place: the secrets key must never be
     # sent to an address typed into the app
     stored = accounts.get(NAME)
-    server = (stored[0] if stored else _cfg().get("server") or DEFAULT_SERVER).rstrip("/")
+    return (stored[0] if stored else _cfg().get("server") or "").rstrip("/")
+
+
+def _server() -> str:
+    server = _address()
+    if not server:
+        raise ValueError("no jellyfin server set")
     u = urlparse(server)
     if u.scheme not in ("http", "https"):
         raise ValueError("jellyfin server must be an http(s) url")
     # the API key travels in every request; keep it off the wire in clear text
     # unless the server is local or the user opted in
-    if u.scheme == "http" and u.hostname not in _LOOPBACK and not _cfg().get("allow_http"):
+    if u.scheme == "http" and u.hostname not in accounts.LOOPBACK and not _cfg().get("allow_http"):
         raise ValueError(
             f"jellyfin server {server} is plain http; use https or set "
             'sources.jellyfin.allow_http = true (the API key is sent unencrypted)')
@@ -70,7 +73,7 @@ def _auth() -> str:
 
 
 def available() -> bool:
-    return _token() is not None
+    return bool(_address()) and _token() is not None
 
 
 # stdlib urllib: the gui's python env has no requests, and panes call

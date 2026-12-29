@@ -1,44 +1,23 @@
-"""Custom GTK 4 tactile controls: pop-it bubble, volume ramp, spool nav rail."""
+"""The player's own controls: volume ramp, record button, tab row, seek and
+timeshift bars."""
 
 import math
 import time
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, Gdk, GObject, GLib
+from gi.repository import Gtk, GObject
 from .. import palette
+from .drawing import rgb, rounded_rect
 from .timefmt import format_duration
 
 
-def _hex_to_rgb_floats(hex_val: str) -> tuple[float, float, float]:
-    h = hex_val.lstrip('#')
-    if len(h) == 3:
-        h = ''.join(c * 2 for c in h)
-    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-    return r, g, b
-
-
-def _rounded_rect(cr, x, y, w, h, r):
-    r = min(w / 2.0, h / 2.0, r)
-    cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
-    cr.close_path()
-
-
 class VolumeRamp(Gtk.DrawingArea):
-    """Volume as a rising wedge of thin bars -- the shape of the universal
-    volume glyph. Bars light in SUN up to the current level, with the edge
-    clipped mid-bar so the fill tracks the real value instead of snapping to
-    a segment; unlit bars are faint ticks. Click or drag to scrub, scroll to
-    nudge. No trough: the wedge sits straight on the card.
+    """Volume as a rising wedge of thin bars, lit up to the current level.
+    Click or drag to scrub, scroll to nudge.
 
-    Scrolling up while already at 100% engages the 120% boost: the extra
-    full-height bar past the ramp lights in FLARE. The adjustment itself is
-    never changed by boosting; only NowPlayingPanel's boost-toggled handler
-    drives the actual wpctl volume change.
-    """
+    Scrolling up at 100% turns on the 120% boost and lights the extra bar past
+    the ramp. The adjustment stays at 100%; NowPlayingPanel's boost-toggled
+    handler sets the real volume."""
 
     __gsignals__ = {
         'value-changed': (GObject.SignalFlags.RUN_LAST, None, (float,)),
@@ -121,20 +100,16 @@ class VolumeRamp(Gtk.DrawingArea):
         ramp = self._ramp_width(self.get_width())
         return 0.0 if ramp <= 0 else max(0.0, min(1.0, x / ramp))
 
-    @staticmethod
-    def _rounded_bar(cr, x, y, w, h):
-        _rounded_rect(cr, x, y, w, h, 2.0)
-
     def _on_draw(self, area, cr, width, height, user_data=None):
         colors = palette.load()
-        score = _hex_to_rgb_floats(colors.get('LIGHT', '#e0def4'))
-        lit = _hex_to_rgb_floats(colors.get('SUN', '#c4a7e7'))
-        hot = _hex_to_rgb_floats(colors.get('FLARE', '#eb6f92'))
+        score = rgb(colors.get('LIGHT', '#e0def4'))
+        lit = rgb(colors.get('SUN', '#c4a7e7'))
+        hot = rgb(colors.get('FLARE', '#eb6f92'))
 
         rects = self._bar_rects(width, height)
         for x, y, w, h in rects:
             cr.set_source_rgba(*score, 0.12)
-            self._rounded_bar(cr, x, y, w, h)
+            rounded_rect(cr, x, y, w, h, 2.0)
             cr.fill()
 
         # Lit overlay clipped at the exact level, so a bar can be part-lit.
@@ -146,7 +121,7 @@ class VolumeRamp(Gtk.DrawingArea):
             cr.clip()
             cr.set_source_rgba(*lit, 1.0)
             for x, y, w, h in rects:
-                self._rounded_bar(cr, x, y, w, h)
+                rounded_rect(cr, x, y, w, h, 2.0)
             cr.fill()
             cr.restore()
 
@@ -157,7 +132,7 @@ class VolumeRamp(Gtk.DrawingArea):
                 cr.set_source_rgba(*hot, 1.0)
             else:
                 cr.set_source_rgba(*score, 0.06)
-            self._rounded_bar(cr, bx, 0.0, bw, height)
+            rounded_rect(cr, bx, 0.0, bw, height, 2.0)
             cr.fill()
 
     def _unboost(self):
@@ -197,17 +172,12 @@ class VolumeRamp(Gtk.DrawingArea):
 class RecordBubble(Gtk.DrawingArea):
     """Two-mode record button, drawn as a keycap matching .control-btn.
 
-    Right-click cycles the FULL/TRACK mode (emits 'mode-changed' so the
-    mode can be displayed outside this widget, e.g. a corner badge);
-    left-click emits 'record-toggled' with the selected mode. Recording
-    state is pushed in from the daemon poll via set_state() — the widget
-    never assumes its click succeeded. There is no drag gesture: this
-    control is pressed, never turned.
-    """
+    Right-click switches between FULL and TRACK mode; left-click emits
+    'record-toggled' with that mode. The recording state only ever comes from
+    the daemon poll, through set_state()."""
 
     __gsignals__ = {
         'record-toggled': (GObject.SignalFlags.RUN_LAST, None, (str,)),
-        'mode-changed': (GObject.SignalFlags.RUN_LAST, None, (str,)),
     }
 
     MODES = ("full", "track")
@@ -238,7 +208,6 @@ class RecordBubble(Gtk.DrawingArea):
         self.add_controller(right)
 
     def set_state(self, recording: bool, mode: str | None):
-        """Reflect daemon truth from the status poll."""
         changed = recording != self.recording
         if recording and mode in self.MODES and mode != self.mode:
             self.mode = mode
@@ -270,17 +239,16 @@ class RecordBubble(Gtk.DrawingArea):
         self.mode = self.MODES[(i + 1) % len(self.MODES)]
         self._update_tooltip()
         self.queue_draw()
-        self.emit('mode-changed', self.mode)
 
     def _on_draw(self, area, cr, width, height, user_data=None):
         colors = palette.load()
         if self.recording:
-            face = _hex_to_rgb_floats(colors.get('FLARE', '#eb6f92'))
-            glyph = _hex_to_rgb_floats(colors.get('LIGHT', '#e0def4'))
+            face = rgb(colors.get('FLARE', '#eb6f92'))
+            glyph = rgb(colors.get('LIGHT', '#e0def4'))
         else:
-            face = _hex_to_rgb_floats(colors.get('FADE', '#393552'))
-            glyph = _hex_to_rgb_floats(colors.get('FLARE', '#eb6f92'))
-        ring = _hex_to_rgb_floats(colors.get('LIGHT', '#e0def4'))
+            face = rgb(colors.get('FADE', '#393552'))
+            glyph = rgb(colors.get('FLARE', '#eb6f92'))
+        ring = rgb(colors.get('LIGHT', '#e0def4'))
 
         staff = tuple(int(c) / 255.0 for c in colors.get('UMBRA_RGB', '15,14,23').split(','))
         a_drop = float(colors.get('UMBRA_A_DROP', '0.55'))
@@ -293,16 +261,16 @@ class RecordBubble(Gtk.DrawingArea):
             x, y = self._DX, self._DY
         else:
             cr.set_source_rgba(*staff, a_drop)
-            _rounded_rect(cr, self._DX, self._DY, w, h, self._RADIUS)
+            rounded_rect(cr, self._DX, self._DY, w, h, self._RADIUS)
             cr.fill()
 
         cr.set_source_rgba(*face, 1.0)
-        _rounded_rect(cr, x, y, w, h, self._RADIUS)
+        rounded_rect(cr, x, y, w, h, self._RADIUS)
         cr.fill()
 
         cr.set_line_width(2.0)
         cr.set_source_rgba(*ring, 0.32)
-        _rounded_rect(cr, x + 1.0, y + 1.0, w - 2.0, h - 2.0, self._RADIUS - 1.0)
+        rounded_rect(cr, x + 1.0, y + 1.0, w - 2.0, h - 2.0, self._RADIUS - 1.0)
         cr.stroke()
 
         # Centered record glyph: a filled dot, never the stop button's square.
@@ -313,11 +281,9 @@ class RecordBubble(Gtk.DrawingArea):
 
 
 class NavColumn(Gtk.Box):
-    """Folder-tab row: RADIO and the SOURCES menu toggle their pane windows
-    independently. A click only emits `nav-toggled`; the DockManager decides
-    what to open or close and syncs the highlight back with `set_open`, so
-    the tab can never disagree with the window. Hosted by Header, which
-    styles the row as `.sq-tabs`."""
+    """The tab row and its SOURCES menu; each entry toggles one pane window.
+    A click only emits `nav-toggled`; PaneManager opens or closes the pane and
+    sets the highlight with set_open(), so tab and window always agree."""
 
     __gsignals__ = {
         'nav-toggled': (GObject.SignalFlags.RUN_LAST, None, (str,)),
@@ -377,11 +343,15 @@ class NavColumn(Gtk.Box):
                 dot.set_text("\u25cf")
             self._rows[e["name"]] = (btn, dot)
         self._pop.set_child(box)
-        if self._open_sources:
-            self._sources_btn.add_css_class("active")
-        else:
-            self._sources_btn.remove_css_class("active")
+        self._mark(self._sources_btn, bool(self._open_sources))
         self._sources_btn.set_visible(bool(entries))
+
+    @staticmethod
+    def _mark(button, active: bool):
+        if active:
+            button.add_css_class("active")
+        else:
+            button.remove_css_class("active")
 
     def _pick(self, name):
         self._pop.popdown()
@@ -389,20 +359,14 @@ class NavColumn(Gtk.Box):
 
     def set_open(self, name: str, is_open: bool):
         if name in self._buttons:
-            if is_open:
-                self._buttons[name].add_css_class("active")
-            else:
-                self._buttons[name].remove_css_class("active")
+            self._mark(self._buttons[name], is_open)
         elif name in self._rows:
             self._rows[name][1].set_text("\u25cf" if is_open else "\u25cb")
             if is_open:
                 self._open_sources.add(name)
             else:
                 self._open_sources.discard(name)
-            if self._open_sources:
-                self._sources_btn.add_css_class("active")
-            else:
-                self._sources_btn.remove_css_class("active")
+            self._mark(self._sources_btn, bool(self._open_sources))
 
 
 class SeekBar(Gtk.Box):
@@ -471,10 +435,9 @@ class SeekBar(Gtk.Box):
 
 
 class TimelineBar(Gtk.Box):
-    """Radio timeshift: the buffered hour as a strip with a playhead, a
-    behind-live readout, back/forward 15 s and a LIVE button. Drawn as a
-    timeline (buffered span, playhead tick, 10-minute marks from the live
-    edge), not a scrubber dot. Hidden until there is audio to move into."""
+    """Radio timeshift: the buffered hour as a strip with a playhead and
+    10-minute marks counted back from live, a behind-live readout, back/forward
+    15 s and a LIVE button. Hidden until there is audio to move into."""
 
     __gsignals__ = {
         'seek-requested': (GObject.SignalFlags.RUN_LAST, None, (float,)),
@@ -489,7 +452,6 @@ class TimelineBar(Gtk.Box):
 
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.add_css_class("timeline-bar")
         self._hold_until = 0.0
         self._ts = None
 
@@ -514,7 +476,6 @@ class TimelineBar(Gtk.Box):
         drag.connect("drag-update", self._on_drag_update)
         drag.connect("drag-begin", lambda _g, x, _y: self._seek_to_x(x))
         self._strip.add_controller(drag)
-        self._drag_start_x = 0.0
 
         row.append(self._back)
         row.append(self._strip)
@@ -572,9 +533,9 @@ class TimelineBar(Gtk.Box):
     def _on_draw(self, area, cr, width, height, user_data=None):
         ts = self._ts
         colors = palette.load()
-        trough = _hex_to_rgb_floats(colors.get('MURK', '#1a1828'))
-        span = _hex_to_rgb_floats(colors.get('FADE', '#393552'))
-        head = _hex_to_rgb_floats(colors.get('LIGHT', '#e0def4'))
+        trough = rgb(colors.get('MURK', '#1a1828'))
+        span = rgb(colors.get('FADE', '#393552'))
+        head = rgb(colors.get('LIGHT', '#e0def4'))
         cr.set_source_rgba(*trough, 1.0)
         cr.rectangle(0, 2, width, height - 4)
         cr.fill()

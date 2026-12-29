@@ -11,12 +11,11 @@ import requests
 
 from sqlch.core import spoti
 from sqlch.core.paths import cache_dir
+from sqlch.core.tracks import track_key
 
+CACHE_TTL = 60 * 60 * 24 * 30  # 30 days
 
-# How long before a cached result is considered stale (30 days)
-CACHE_TTL = 60 * 60 * 24 * 30
-
-# Fields that represent "quality" — more filled = better result
+# a result with more of these filled in replaces one with fewer
 _QUALITY_FIELDS = ('album', 'year', 'cover', 'genres', 'isrc')
 
 
@@ -26,14 +25,6 @@ def _cache_file() -> Path:
 
 def _now() -> int:
     return int(time.time())
-
-
-def _norm(s: str) -> str:
-    return ' '.join(s.lower().strip().split())
-
-
-def _cache_key(artist: str, track: str) -> str:
-    return f'{_norm(artist)}::{_norm(track)}'
 
 
 def _empty_result(artist: str, track: str) -> dict[str, Any]:
@@ -52,13 +43,7 @@ def _empty_result(artist: str, track: str) -> dict[str, Any]:
 
 
 def _quality_score(result: dict[str, Any]) -> int:
-    """Count how many quality fields are populated."""
-    score = 0
-    for f in _QUALITY_FIELDS:
-        v = result.get(f)
-        if v:
-            score += 1
-    return score
+    return sum(bool(result.get(f)) for f in _QUALITY_FIELDS)
 
 
 def _is_stale(result: dict[str, Any]) -> bool:
@@ -127,7 +112,7 @@ def _mb_base_url() -> str:
 
 
 def _mb_genres_for_recording(recording_id: str | None) -> list:
-    """Fetch MusicBrainz tags for a recording and return the top genre tags."""
+    """The recording's five most-voted genres, falling back to its tags."""
     if not recording_id or not _UUID.match(recording_id):
         return []
     try:
@@ -141,7 +126,6 @@ def _mb_genres_for_recording(recording_id: str | None) -> list:
         r.raise_for_status()
         data = r.json()
 
-        # Sort by vote count descending, cap at 5
         genres_with_votes = [
             g for g in (data.get('genres') or data.get('tags') or [])
             if g.get('count', 0) > 0
@@ -154,24 +138,13 @@ def _mb_genres_for_recording(recording_id: str | None) -> list:
 
 
 def enrich_track(artist: str, track: str) -> dict[str, Any]:
-    """
-    Enrich track metadata using:
-      1. Local enriched cache (skipped if stale)
-      2. Spotify backend (spoti.py)
-      3. MusicBrainz fallback
-
-    Cache is refreshed when:
-      - The entry is older than CACHE_TTL (30 days)
-      - The fresh result has a higher quality score (more fields populated)
-    """
+    """Track metadata from the cache, else Spotify, else MusicBrainz."""
     db = _load_cache()
-    key = _cache_key(artist, track)
+    key = track_key(artist, track)
     cached = db.get(key)
 
-    # Return cache hit if fresh and already carrying tracklist data with
-    # durations. Self-heals entries cached before duration_ms was captured
-    # (see spoti.get_album_tracks) by falling through to a fresh fetch
-    # instead of serving the old-shaped entry for the rest of its TTL.
+    # Entries cached before tracklists carried duration_ms are refetched
+    # rather than served for the rest of their TTL.
     cached_tracklist = cached.get('tracklist') if cached else None
     if (
         cached
@@ -182,7 +155,6 @@ def enrich_track(artist: str, track: str) -> dict[str, Any]:
         cached['source'] = 'cache'
         return cached
 
-    # Fetch fresh result
     base = _empty_result(artist, track)
 
     sp = spoti.enrich(artist, track)
@@ -207,12 +179,11 @@ def enrich_track(artist: str, track: str) -> dict[str, Any]:
 
     base['ts'] = _now()
 
-    # Only overwrite cache if fresh result is at least as good
     if cached is None or _quality_score(base) >= _quality_score(cached):
         db[key] = base
         _save_cache(db)
     else:
-        # Keep the richer cached result but reset its TTL so we don't keep retrying
+        # keep the richer entry, but reset its TTL so we don't retry every time
         cached['ts'] = _now()
         db[key] = cached
         _save_cache(db)

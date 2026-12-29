@@ -14,6 +14,7 @@ from gi.repository import Gdk, Gtk
 
 from .. import XDG_STATE, palette
 from ..audio_tap import AudioTap
+from .drawing import rgb
 from .spectrum import Smoother, band_levels
 
 SETTINGS_PATH = XDG_STATE / "sqlch-gui" / "visualizer.json"
@@ -25,8 +26,7 @@ LCD_MODES = ("classic", "scope")
 COLORS = (("dusk", "Dusk"), ("classic", "Classic"), ("MOON", "Moon"), ("SUN", "Sun"),
           ("FLARE", "Flare"), ("SPOT", "Spot"))
 DUSK_STOPS = ("MOON", "SUN", "FLARE")
-# Winamp's stock analyzer ramp, bottom to top. Deliberately not the palette:
-# it's the one color choice that is meant to look like 1998.
+# Winamp's stock analyzer ramp, bottom to top; not from the palette on purpose.
 CLASSIC_STOPS = ("#29ce10", "#7bd610", "#d6b521", "#de8c18", "#ef3110")
 CLASSIC_LCD, CLASSIC_DOT, CLASSIC_PEAK = "#000000", "#1c1c24", "#c6c6d6"
 FFT_SIZE = 2048
@@ -67,15 +67,9 @@ def save_settings(s: dict, path: Path = SETTINGS_PATH) -> None:
     tmp.replace(path)
 
 
-def _rgb(hex_val: str) -> tuple[float, float, float]:
-    h = hex_val.lstrip("#")
-    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-
-
 class VisualizerPane(Gtk.Box):
     def __init__(self, tap=None, settings_path: Path = SETTINGS_PATH):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.add_css_class("vis-pane")
         self.set_vexpand(True)
         self._path = settings_path
         self.settings = load_settings(settings_path)
@@ -128,7 +122,7 @@ class VisualizerPane(Gtk.Box):
         self.connect("map", lambda _w: self.on_shown())
         self.connect("unmap", lambda _w: self.on_hidden())
 
-    # --- header integration (PaneWindow puts these in its handle) ---
+    # ---- header integration (PaneWindow puts these in its handle) ----
 
     def header_widgets(self):
         return (self.settings_btn,)
@@ -137,7 +131,7 @@ class VisualizerPane(Gtk.Box):
         # The usage hint would sit over the picture when expanded.
         self.canvas.set_has_tooltip(view == "normal")
 
-    # --- settings strip ---
+    # ---- settings strip ----
 
     def _build_settings(self):
         grid = Gtk.Grid(column_spacing=8, row_spacing=4)
@@ -212,7 +206,7 @@ class VisualizerPane(Gtk.Box):
         self.set_setting("gain", int(min(hi, max(lo, self.settings["gain"] + delta))))
         self._sync_controls()
 
-    # --- input ---
+    # ---- input ----
 
     def _window_call(self, method, *args):
         root = self.get_root()
@@ -248,7 +242,7 @@ class VisualizerPane(Gtk.Box):
             return False
         return True
 
-    # --- lifecycle ---
+    # ---- lifecycle ----
 
     def on_shown(self):
         if self._tick_id is not None:
@@ -282,7 +276,7 @@ class VisualizerPane(Gtk.Box):
         self.canvas.queue_draw()
         return True
 
-    # --- drawing ---
+    # ---- drawing ----
 
     def _palette(self):
         if self._colors is None:
@@ -304,30 +298,30 @@ class VisualizerPane(Gtk.Box):
         the middle out to high at both edges, for the scope."""
         stops = self._stops()
         if len(stops) == 1:
-            cr.set_source_rgb(*_rgb(stops[0]))
+            cr.set_source_rgb(*rgb(stops[0]))
             return
         grad = cairo.LinearGradient(0, height, 0, top)
         last = len(stops) - 1
         for i, hexv in enumerate(stops):
             if mirrored:
-                grad.add_color_stop_rgb(0.5 + 0.5 * i / last, *_rgb(hexv))
-                grad.add_color_stop_rgb(0.5 - 0.5 * i / last, *_rgb(hexv))
+                grad.add_color_stop_rgb(0.5 + 0.5 * i / last, *rgb(hexv))
+                grad.add_color_stop_rgb(0.5 - 0.5 * i / last, *rgb(hexv))
             else:
-                grad.add_color_stop_rgb(i / last, *_rgb(hexv))
+                grad.add_color_stop_rgb(i / last, *rgb(hexv))
         cr.set_source(grad)
 
     def _peak_rgb(self):
         if self.settings["color"] == "classic":
-            return _rgb(CLASSIC_PEAK)
-        return _rgb(self._palette().get("LIGHT", "#e0def4"))
+            return rgb(CLASSIC_PEAK)
+        return rgb(self._palette().get("LIGHT", "#e0def4"))
 
     def _lcd(self, cr, width, height):
         """The dark dot-grid screen the classic modes sit on."""
         if self.settings["color"] == "classic":
-            bg, dot = _rgb(CLASSIC_LCD), _rgb(CLASSIC_DOT)
+            bg, dot = rgb(CLASSIC_LCD), rgb(CLASSIC_DOT)
         else:
             colors = self._palette()
-            bg, dot = _rgb(colors.get("UMBRA", "#0f0e17")), _rgb(colors.get("FADE", "#393552"))
+            bg, dot = rgb(colors.get("UMBRA", "#0f0e17")), rgb(colors.get("FADE", "#393552"))
         key = (bg, dot)
         if self._lcd_key != key:
             tile = cairo.ImageSurface(cairo.FORMAT_RGB24, 3, 3)

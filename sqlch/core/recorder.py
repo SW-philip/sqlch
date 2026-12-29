@@ -5,9 +5,7 @@ bytes (bit-perfect, no re-encode) into <recordings_dir>/.incoming/; on
 finalize each dump is remuxed losslessly (ffmpeg -c copy) into a tagged
 file under <recordings_dir>/<Station>/.
 
-Import-cycle note: player.py calls into this module, so mpv access here goes
-through the lazy _mpv() accessor instead of a top-level import.
-"""
+player.py imports this module, so this one reaches player lazily, via _mpv()."""
 
 from __future__ import annotations
 
@@ -37,9 +35,7 @@ def _mpv():
     return player
 
 
-# ------------------------------------------------------------
-# Paths + naming
-# ------------------------------------------------------------
+# ---- paths + naming ----
 
 def recordings_dir() -> Path:
     d = config.load().get("recordings_dir")
@@ -87,9 +83,7 @@ def format_tracklist(entries: list[tuple[float, str | None, str | None]]) -> str
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-# ------------------------------------------------------------
-# Finalize: raw dump -> tagged file
-# ------------------------------------------------------------
+# ---- finalize: raw dump -> tagged file ----
 
 def _probe_codec(path: Path) -> str | None:
     try:
@@ -125,11 +119,8 @@ def _finalize(
     stem: str,
     partial: bool = False,
 ) -> Path | None:
-    """Remux one closed raw dump into its tagged final file.
-
-    Returns the final path, or None (failure keeps the raw for salvage;
-    empty raws are discarded silently).
-    """
+    """Remux one closed raw dump into its tagged file and return that path.
+    None on failure, which keeps the raw, or for an empty dump."""
     try:
         if not raw.exists() or raw.stat().st_size == 0:
             raw.unlink(missing_ok=True)
@@ -151,9 +142,7 @@ def _finalize(
         return None
 
 
-# ------------------------------------------------------------
-# Session state machine (daemon-side singleton)
-# ------------------------------------------------------------
+# ---- session (one per daemon) ----
 
 _finalizers: list[threading.Thread] = []
 
@@ -172,10 +161,8 @@ def _join_finalizers(timeout: float = 10.0) -> None:
 
 
 def _raw_path(started_at: datetime, seq: int) -> Path:
-    # mpv's stream-record guesses the output container from this extension
-    # (libavformat av_guess_format) — an unrecognized one (e.g. ".dump")
-    # makes it log "Output format not found" and silently write nothing.
-    # Matroska accepts any audio codec we're likely to receive.
+    # mpv picks the container from this extension; an unknown one (".dump")
+    # makes it silently write nothing. Matroska takes any codec we'll receive.
     return _staging_dir() / f"rec-{started_at:%Y%m%d-%H%M%S}-{seq}.mkv"
 
 
@@ -260,9 +247,9 @@ def stop() -> dict[str, Any]:
 
     station_name = sess["station"].get("name", "Station")
     if sess["mode"] == "track":
-        last_partial = True  # stop always cuts the playing song short
+        # partial: stop always cuts the playing song short
         _spawn_finalizer(_finalize_track, sess["raw"], station_name,
-                         sess["current_track"], last_partial)
+                         sess["current_track"], True)
     else:
         _spawn_finalizer(_finalize_session, sess, station_name)
     notify.notify("sqlch record", "Recording stopped")
@@ -286,9 +273,7 @@ def _status_locked() -> dict[str, Any]:
     }
 
 
-# ------------------------------------------------------------
-# Per-mode finalize wrappers (run on background threads)
-# ------------------------------------------------------------
+# ---- per-mode finalize wrappers (run on background threads) ----
 
 def _finalize_track(
     raw: Path,

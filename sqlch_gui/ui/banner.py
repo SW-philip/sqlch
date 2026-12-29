@@ -1,8 +1,4 @@
-"""Section-rule headers and flat tag chips.
-
-RibbonBanner and PennantTag were Cairo-drawn papercraft shapes (torn
-ribbon tails, a cut-flag notch); they are now plain CSS-styled boxes.
-"""
+"""Section headers and tag chips."""
 
 from typing import Callable
 
@@ -12,13 +8,8 @@ from gi.repository import Gtk, Gdk
 
 
 class RibbonBanner(Gtk.Box):
-    """Section header: a hairline top-rule with a small engraved label,
-    left-set. The rule IS the break -- no box frame around the group.
-
-    When collapsible, a leading chevron shows expand/collapse state and a
-    primary click anywhere on the banner toggles it, calling on_toggle
-    with the new collapsed state.
-    """
+    """Section header: a hairline rule over a small label. When collapsible it
+    gets a chevron, and a click toggles it and calls on_toggle(collapsed)."""
 
     _CHEVRON_OPEN = "▾ "
     _CHEVRON_CLOSED = "▸ "
@@ -73,8 +64,7 @@ class RibbonBanner(Gtk.Box):
 
 
 class PennantTag(Gtk.Box):
-    """Flat tag chip (was a Cairo cut-flag pennant). `.label` is kept as a
-    real child so station_list's filter can read its text."""
+    """Tag chip; station_list's filter reads its text from `.label`."""
 
     def __init__(self, text: str, country: bool = False):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
@@ -83,4 +73,3 @@ class PennantTag(Gtk.Box):
             self.add_css_class("country")
         self.label = Gtk.Label(label=text)
         self.append(self.label)
-

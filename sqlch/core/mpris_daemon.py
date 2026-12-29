@@ -1,17 +1,11 @@
-"""
-SQLCH MPRIS daemon
-------------------
-- Polls MPV via IPC socket for ICY stream metadata
-- Enriches track info via sqlch.core.enrich (Spotify + MusicBrainz)
-- Publishes playback state as org.mpris.MediaPlayer2.sqlch on the session D-Bus
-"""
+"""Publishes playback as org.mpris.MediaPlayer2.sqlch on the session D-Bus,
+polling mpv for ICY titles and enriching them (Spotify, MusicBrainz)."""
 
 from __future__ import annotations
 
 import os
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
 from gi.repository import GLib
@@ -19,11 +13,9 @@ from pydbus import SessionBus
 from pydbus.generic import signal
 
 from sqlch.core import enrich, transport
-from sqlch.core.player import mpv_socket, mpv_get, mpv_command, _parse_icy
+from sqlch.core.player import mpv_get, mpv_command, _parse_icy
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
+# ---- constants ----
 
 BUS_NAME = "org.mpris.MediaPlayer2.sqlch"
 OBJ_PATH = "/org/mpris/MediaPlayer2"
@@ -85,16 +77,13 @@ MPRIS_XML = """
 </node>
 """
 
-# ---------------------------------------------------------------------------
-# GLib variant helpers
-# ---------------------------------------------------------------------------
+# ---- GLib variants ----
 
 def V(sig: str, value: Any) -> GLib.Variant:
     return GLib.Variant(sig, value)
 
 
 def _to_variant(value: Any) -> GLib.Variant:
-    """Best-effort conversion of a Python value to a GLib.Variant."""
     if isinstance(value, bool):
         return V("b", value)
     if isinstance(value, int):
@@ -118,36 +107,9 @@ def dict_to_a_sv(d: dict[str, Any]) -> GLib.Variant:
     return V("a{sv}", out)
 
 
-def wrap_metadata(meta: dict[str, Any]) -> GLib.Variant:
-    """
-    Convert an MPRIS metadata dict to a GLib a{sv} Variant.
-    Handles the special case of mpris:trackid (object path).
-    """
-    out: dict[str, GLib.Variant] = {}
-    for k, v in meta.items():
-        if v is None:
-            continue
-        if k == "mpris:trackid":
-            out[k] = V("o", v)
-        elif isinstance(v, list):
-            out[k] = V("as", v)
-        else:
-            out[k] = V("s", str(v))
-    return V("a{sv}", out)
-
-
-# ---------------------------------------------------------------------------
-# MPRIS D-Bus object
-# ---------------------------------------------------------------------------
+# ---- D-Bus object ----
 
 class SQLCHMPRIS:
-    """
-    MPRIS2 MediaPlayer2 + Player interface for SQLCH radio streams.
-
-    Bridges MPV (via IPC socket) and D-Bus, with enriched track metadata
-    sourced from Spotify / MusicBrainz.
-    """
-
     PropertiesChanged = signal()
 
     # --- MediaPlayer2 static properties ---
@@ -284,10 +246,6 @@ class SQLCHMPRIS:
         GLib.idle_add(_emit)
 
     def _update_metadata(self, station_name: str, icy_title: str) -> None:
-        """
-        Parse the ICY title, enrich via Spotify/MusicBrainz, and publish
-        updated MPRIS metadata + PropertiesChanged signal.
-        """
         artist, track = _parse_icy(icy_title)
         if not track:
             return
@@ -313,10 +271,7 @@ class SQLCHMPRIS:
     # --- Watcher thread ---
 
     def start_watcher(self, station: str = "Radio") -> None:
-        """
-        Start a background thread that polls MPV for ICY title changes
-        and triggers metadata enrichment when the track changes.
-        """
+        """Poll mpv for ICY title changes on a background thread."""
         def _run() -> None:
             while not self._stop.is_set():
                 mpv_meta = mpv_get("metadata") or {}
@@ -330,12 +285,8 @@ class SQLCHMPRIS:
         threading.Thread(target=_run, daemon=True, name="mpris-watcher").start()
 
 
-SQLCHMPRIS.__doc__ = MPRIS_XML
+SQLCHMPRIS.__doc__ = MPRIS_XML  # pydbus reads the interface from here
 
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 def main() -> None:
     station = os.environ.get("SQLCH_STATION_NAME", "Radio")

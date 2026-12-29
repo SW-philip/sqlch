@@ -1,4 +1,4 @@
-"""sqlch control socket + MPV IPC queries."""
+"""Daemon commands, mpv properties and the sink volume."""
 
 import json
 import socket
@@ -8,7 +8,7 @@ from . import CONTROL_SOCK, MPV_SOCK
 
 
 def send(msg: dict) -> dict | None:
-    """Send a command JSON message to the main sqlch UNIX domain control socket."""
+    """The daemon's reply, or None if it can't be reached."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.settimeout(1.5)
@@ -28,7 +28,7 @@ def send(msg: dict) -> dict | None:
 
 
 def get_vol_state() -> tuple[float, bool]:
-    """Return (volume_float, muted) from wpctl. Falls back to (0.0, False) on error."""
+    """(volume, muted) from wpctl, or (0.0, False) if it fails."""
     try:
         r = subprocess.run(
             ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
@@ -45,7 +45,7 @@ def get_vol_state() -> tuple[float, bool]:
         return 0.0, False
 
 
-def _mpv_get_property(prop: str):
+def mpv_get_property(prop: str):
     if not MPV_SOCK.exists():
         return None
     try:
@@ -69,8 +69,8 @@ def _mpv_get_property(prop: str):
 
 
 def get_stream_bitrate() -> int | None:
-    """Return stream bitrate in kbps from MPV audio-bitrate property, or None."""
-    val = _mpv_get_property("audio-bitrate")
+    """Stream bitrate in kbps, or None."""
+    val = mpv_get_property("audio-bitrate")
     if val is not None:
         try:
             v = int(float(val))
@@ -81,16 +81,16 @@ def get_stream_bitrate() -> int | None:
 
 
 def get_stream_format() -> str | None:
-    """Return the short audio codec name (e.g. 'mp3', 'aac') from MPV, or None."""
-    val = _mpv_get_property("audio-codec-name")
+    """Short codec name, e.g. MP3 or AAC, or None."""
+    val = mpv_get_property("audio-codec-name")
     if val:
         return str(val).upper()
     return None
 
 
 def get_stream_buffer() -> int | None:
-    """Return mpv's cache-buffering-state (0-100), or None."""
-    val = _mpv_get_property("cache-buffering-state")
+    """How full mpv's buffer is (0-100), or None."""
+    val = mpv_get_property("cache-buffering-state")
     if val is not None:
         try:
             return int(val)

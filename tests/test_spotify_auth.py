@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
-from urllib.request import ProxyHandler, build_opener, urlopen
+from urllib.request import ProxyHandler, build_opener
 
 from sqlch.core import spotify_auth as auth
 

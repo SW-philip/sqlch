@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import NamedTuple
 
 KINDS = ("track", "video", "folder")
@@ -10,6 +11,13 @@ class Target(NamedTuple):
     headers: tuple = ()  # HTTP header lines for mpv, e.g. auth
     handoff: str | None = None  # play in an external app (see core/handoff.py)
     context: str | None = None  # handoff: album/playlist uri to play url within
+
+
+def read_env_file(path) -> dict[str, str]:
+    """NAME=value lines, quotes stripped. Raises OSError if it can't be read."""
+    pairs = (line.split("=", 1) for line in Path(path).expanduser().read_text().splitlines()
+             if "=" in line and not line.lstrip().startswith("#"))
+    return {k: v.strip().strip("\"'") for k, v in pairs}
 
 
 def make_item(source, id, title, *, kind="track", artist=None, album=None,

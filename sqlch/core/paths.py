@@ -1,4 +1,6 @@
 import os
+import tempfile
+import time
 from pathlib import Path
 
 
@@ -35,9 +37,24 @@ def runtime_dir() -> Path:
 
 
 def write_private(path: Path, text: str) -> None:
-    """Atomically write a 0600 file (tokens, credentials)."""
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    """Atomically replace path with a 0600 file, so readers need no lock."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")  # mkstemp makes it 0600
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def set_aside(path: Path) -> Path:
+    """Rename a corrupt file to a unique .bad name and return that name."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bad = path.with_name(f"{path.name}.{stamp}.bad")
+    n = 1
+    while bad.exists():
+        bad = path.with_name(f"{path.name}.{stamp}-{n}.bad")
+        n += 1
+    os.replace(path, bad)
+    return bad

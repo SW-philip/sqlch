@@ -1,19 +1,14 @@
 # sqlch
 
-**sqlch** is a swiss-army media suite for the Linux desktop: internet
-radio, podcasts, YouTube, Spotify, Jellyfin, and your local music and
-video, all behind a single background daemon. Three interchangeable
-frontends sit on top of it: a **CLI**, a **Textual TUI**, and
-**sqlch-gui**, a GTK4 Wayland app with a separate window per
-pane. It's designed to sit comfortably in Unix pipelines, window manager
-setups, and declarative systems (especially NixOS), while remaining usable
-as a standalone Python application.
+**sqlch** plays internet radio, podcasts, YouTube, Spotify, Jellyfin, and
+your local music and video on the Linux desktop, all from one background
+daemon. It has three frontends: a **CLI**, a **Textual TUI**, and
+**sqlch-gui**, a GTK4 Wayland app with a separate window per pane. It is
+packaged for NixOS and also runs as a plain Python application.
 
-The look and the window model are **Winamp-inspired**: every source is its
-own small module window that docks to the player and snaps to its neighbors,
-and you can pull any of them free and place it wherever you like. Winamp
-had this in the '90s, and modular, dockable panes around a compact player
-are still a better way to build a media app than one monolithic window.
+The look and the window model come from **Winamp**: a compact player, and a
+small window for each source that you can place wherever you like. Snapping
+and docking are left to the compositor (Pinnacle's snap groups, for example).
 
 Radio is still the core: live streams, a rolling one-hour timeshift
 buffer, lossless recording, and metadata enrichment. Everything else plugs
@@ -21,7 +16,7 @@ in as a *source*.
 
 ---
 
-## TUI Preview
+## Screenshots
 
 ![SQLCH Textual TUI](assets/sqlch-tui.png)
 ![SQLCH GTK4 GUI](assets/sqlch-gui.png)
@@ -30,18 +25,17 @@ in as a *source*.
 
 ## What sqlch is
 
-- A **multi-source media front end** — each source is a small module with search, browse, and resolve; the GUI gives every source its own dockable pane
-- A **CLI-first** radio orchestrator — status, play, pause, stop, search, preview
+- A **multi-source player** — each source is a small module with search, browse, and resolve; the GUI gives every source its own pane
 - A **daemon + IPC** architecture — a long-running process owns playback state; the CLI, TUI, and GUI all talk to it over a Unix socket
 - A **local station library** — stations are saved, tagged, favorited, and tracked with play history
-- A **GTK4 desktop widget** (`sqlch-gui`) — a Winamp-style Wayland player window with a persistent Now Playing card and a separate window per pane (snapping and docking are left to the compositor, e.g. Pinnacle snap groups), themed live from a palette file
+- A **GTK4 app** (`sqlch-gui`) — a Now Playing window plus one window per pane, themed live from a palette file
 - **Radio timeshift** — a rolling one-hour seekable buffer on live streams
 - A **queue** — drag stations and tracks from any source into the Playlist pane (or use *Add to queue* / *Play next* in a row's menu); finished items advance to the next entry or the next item in the list you started from, and a RADIO / MEDIA toggle decides what next/prev and your media keys walk
 - **Stream recording** — bit-perfect capture of the raw stream via mpv, remuxed losslessly (no re-encode) into a tagged file per station
 - **Favorites, follows, and watch progress** — star anything, follow podcasts and YouTube channels (new uploads arrive as in-app toasts), and resume videos where you left off
 - An **MPRIS2 player** — integrates with desktop environments via D-Bus (playerctl, waybar, etc.)
 - A **metadata enricher** — ICY stream titles are enriched via Spotify and MusicBrainz in the background, with cover art fetched for the GUI
-- A **Nix-first artifact** — the CLI builds cleanly as a flake package; the GUI ships as a home-manager module
+- **Packaged with Nix** — the CLI builds cleanly as a flake package; the GUI ships as a home-manager module
 
 ### Sources
 
@@ -51,7 +45,7 @@ in as a *source*.
 | **Podcasts** | Apple Podcasts and Podcast Index search, RSS episodes, follow shows | optional Podcast Index key |
 | **YouTube** | Search, channel/playlist shortcuts, follow channels, played through mpv's yt-dlp hook | `yt-dlp` |
 | **Spotify** | Catalog search, your playlists and followed artists; playback handed to go-librespot or the desktop app | Accounts pane, or `SPOTIFY_CLIENT_ID`/`SECRET` and `sqlch spotify-login` |
-| **Jellyfin** | Browse and search your server's libraries, direct-file playback | Accounts pane, or an API key file |
+| **Jellyfin** | Browse and search your server's libraries, direct-file playback | Accounts pane, or `sources.jellyfin.server` and an API key file |
 | **Local Library** | Browse and search a folder of music | `sources.local.library_root` |
 | **Local Video** | Browse and search a folder of video; plays in its own mpv window | `sources.video.library_root` |
 
@@ -77,17 +71,19 @@ stored in the config.
 ```
 sqlch/
 ├── cli/
-│   ├── main.py         # Argument parsing and command dispatch
-│   └── enrich_cmd.py   # Standalone enrichment entry point (JSON on stdout)
+│   └── main.py          # Argument parsing and command dispatch
 ├── core/       # Playback, IPC, library, enrichment, discovery
+│   ├── paths.py         # XDG directories, atomic file writes
+│   ├── config.py        # Reads sqlch.json
 │   ├── player.py        # mpv lifecycle, IPC helpers, metadata watcher
 │   ├── daemon.py        # Unix socket server, command handler
 │   ├── client.py        # Client side of daemon IPC
-│   ├── library.py       # Station CRUD, play tracking, favorites
+│   ├── library.py       # Station CRUD, play tracking
 │   ├── recorder.py      # Stream recording session + lossless remux
 │   ├── mpris_daemon.py  # MPRIS2 D-Bus publisher
-│   ├── enrich.py        # MusicBrainz enrichment + cache
-│   ├── spoti.py         # Spotify enrichment + cache
+│   ├── enrich.py        # Track enrichment + cache: Spotify, then MusicBrainz
+│   ├── spoti.py         # The Spotify half of enrichment
+│   ├── tracks.py        # ICY title splitting, enrichment cache key
 │   ├── discover.py      # RadioBrowser search
 │   ├── follows.py       # Favorites, followed channels and podcasts
 │   ├── watcher.py       # Polls followed channels, queues new-upload notices
@@ -95,12 +91,17 @@ sqlch/
 │   ├── handoff.py       # Playback delegated to go-librespot / Spotify desktop
 │   ├── playqueue.py     # Persistent queue: entries, mode, resume point
 │   ├── transport.py     # Advance, next/prev, radio/media mode, parking
+│   ├── accounts.py      # Keys entered in the GUI, and checking them
 │   ├── spotify_auth.py  # Spotify user login (PKCE) and token refresh
 │   ├── icyprobe.py      # Fetches a station's ICY StreamTitle without starting playback
-│   ├── curation_db.py   # SQLite store for heard-track history
+│   ├── curation_db.py   # Heard-track store for station curation (not in use yet)
+│   ├── awake.py         # Keeps the screen on while a video plays
+│   ├── urlcheck.py      # Which URLs may reach a player
 │   └── notify.py        # Desktop notifications
 ├── sources/    # Pluggable media sources, one module each
 │   ├── base.py          # Item and Target types
+│   ├── _files.py        # Folder browsing shared by local and video
+│   ├── _podcast_dirs.py # Podcast directory clients
 │   ├── podcasts.py      # Apple Podcasts + Podcast Index, RSS episodes
 │   ├── youtube.py       # yt-dlp search, shortcuts, follows
 │   ├── spotify.py       # Catalog, playlists, followed artists
@@ -109,22 +110,29 @@ sqlch/
 │   └── video.py         # Local video folder
 └── tui/        # Textual-based interface (optional)
 
-sqlch_gui/      # GTK4 desktop app (separate frontend, same daemon)
+sqlch_gui/      # GTK4 app, same daemon
 ├── __main__.py          # Gtk.Application entry point
 ├── daemon.py            # IPC client (mirrors sqlch.core.client)
 ├── palette.py           # Loads palette.sh into a color dict for theming
 ├── metadata.py          # Track metadata + cover art for the Now Playing card
+├── library.py           # Station edits, groups, favorites, frequencies
+├── radiobrowser.py      # RadioBrowser lookups for Discover
+├── fleet.py             # Playback on other hosts, via sqlch-http-bridge
+├── audio_tap.py         # Audio samples for the visualizer
 └── ui/
     ├── window.py         # Player window and daemon loop
     ├── now_playing.py    # Now Playing card: cover art, controls, volume
+    ├── header.py         # Its top: nameplate, track and station, tabs
     ├── station_list.py   # Library panel: favorites, search, station rows
     ├── radio_pane.py     # Radio pane with Library and Discover pills
-    ├── source_pane.py    # Generic pane for any registered source
+    ├── source_pane.py    # The pane for any registered source
+    ├── accounts_pane.py  # Sign-in and keys for each service
+    ├── visualizer.py     # Spectrum, waveform and scope; math in spectrum.py
     ├── playlist_pane.py  # Queue pane: RADIO/MEDIA toggle, drag in and reorder
     ├── pane_manager.py   # Opens and closes the per-pane windows
     ├── pane_window.py    # Plain window hosting one pane
     ├── discover.py       # RadioBrowser search panel
-    ├── controls.py       # Nav buttons, volume meter, record bubble
+    ├── controls.py       # Tabs, volume, record button, seek and timeshift bars
     ├── banner.py         # Section headers and tag chips
     ├── eq_strip.py       # Playing-state indicator
     └── common.py         # Stylesheet builder (flat CSS from the palette)
@@ -132,12 +140,12 @@ sqlch_gui/      # GTK4 desktop app (separate frontend, same daemon)
 
 Key design decisions:
 
-- All MPV communication uses the JSON IPC protocol over a raw Unix socket — no socat, no subprocess pipes
+- mpv is driven over its JSON IPC socket, with no socat or pipes
 - The MPRIS plugin is optional at runtime; `preview()` works without it
 - Enrichment is cached with a 30-day TTL (both Spotify and MusicBrainz)
 - Station library is a plain JSON file; plays are recorded with timestamps
 - Sources are registered from an explicit import list, so a missing optional dependency in one cannot break the others
-- `sqlch_gui` is a separate top-level package, not a subpackage of `sqlch` — it imports `sqlch.core.enrich` directly but keeps its own IPC client and station-list code, since the widget's needs (live probing, favorites, cover art) don't match the CLI's
+- `sqlch_gui` is a separate top-level package, not a subpackage of `sqlch` — it shares `sqlch.core`'s stores and sources but keeps its own IPC client and station-list code, since it needs groups, favorites and frequencies the CLI doesn't have
 
 ---
 
@@ -230,6 +238,8 @@ sqlch play <id|name|index|url>   # play a station by id, name, search index, or 
 sqlch play-last                  # resume the most recently played station
 sqlch pause                      # toggle pause
 sqlch stop                       # stop playback
+sqlch next                       # next in the queue or your stations
+sqlch prev
 sqlch status                     # show current track and station
 ```
 
@@ -283,7 +293,7 @@ may not follow.
 ```bash
 sqlch list                       # list saved stations
 sqlch info <id>                  # show station details
-sqlch add <url>                  # add a station by URL
+sqlch add <number|name>          # save a result of the last search
 sqlch edit <id>                  # edit station metadata in $EDITOR
 sqlch rm <id>                    # remove a station
 ```
@@ -313,19 +323,18 @@ sqlch-gui-toggle    # launch if not running, otherwise kill (for a keybind)
 ```
 
 `sqlch-gui` is a small player window. The Now Playing card — cover art, station/track info,
-codec/bitrate/buffer pills, play/stop, volume, the record toggle, and a
+codec/bitrate/buffer pills, play/stop, volume, the record button, and a
 progress or timeshift bar — is always visible. Radio (Library with a
 pinned Favorites section, plus Discover) and every configured source open
-as separate windows; the compositor handles snapping and docking. It drives the same daemon as
-the CLI, so playback started from the CLI shows up in the GUI and vice
-versa. Station rows in the Library panel periodically probe their ICY
+as separate windows. It drives the same daemon as the CLI, so playback
+started from the CLI shows up in the GUI and vice versa. Station rows in the Library panel periodically probe their ICY
 StreamTitle in the background, so a row can show what's currently
 playing before you switch to it.
 
 Styling is generated at launch by reading `export NAME="value"` lines
 out of a `palette.sh` shell script — see `sqlch_gui/palette.py`'s
 `_DEFAULTS` for the full key list and fallback values — rather than
-hardcoded colors, so the widget can be re-skinned by pointing
+hardcoded colors, so the app can be re-skinned by pointing
 `SQLCH_GUI_PALETTE` at a different file.
 
 ### Podcasts
@@ -388,10 +397,16 @@ MusicBrainz enrichment requires no credentials.
 |---|---|---|
 | `MPV_BIN` | `mpv` | Path to mpv binary |
 | `SQLCH_MPRIS_PLUGIN` | *(unset)* | Path to MPRIS Lua script (injected by Nix) |
+| `SQLCH_YTDLP` | `yt-dlp` on `PATH` | Path to yt-dlp |
+| `SQLCH_PLAYERCTL` | `playerctl` on `PATH` | Path to playerctl |
+| `SQLCH_PW_RECORD` | `pw-record` | Path to pw-record, for the visualizer |
+| `SQLCH_BRIDGE_URL` | *(unset)* | sqlch-http-bridge address; set, an idle GUI shows other hosts' playback |
+| `SQLCH_LIBRESPOT_URL` | `http://localhost:3678` | go-librespot API address |
 | `SQLCH_GUI_PALETTE` | `~/.config/waybar/palette.sh` | Path to the GUI's theme palette script |
 | `SPOTIFY_CLIENT_ID` | *(unset)* | Spotify API client ID |
 | `SPOTIFY_CLIENT_SECRET` | *(unset)* | Spotify API client secret |
 | `SQLCH_SPOTIFY_BASE` | Spotify API | Override Spotify API base URL |
+| `SQLCH_SPOTIFY_AUTH_BASE` | Spotify accounts | Override Spotify login base URL |
 | `PODCASTINDEX_API_KEY` | *(unset)* | Podcast Index API key (overrides the secrets file) |
 | `PODCASTINDEX_API_SECRET` | *(unset)* | Podcast Index API secret |
 | `SQLCH_APPLE_PODCASTS_BASE` | Apple search API | Override Apple Podcasts search base URL |
@@ -401,6 +416,7 @@ MusicBrainz enrichment requires no credentials.
 | `XDG_CACHE_HOME` | `~/.cache` | Cache directory root |
 | `XDG_DATA_HOME` | `~/.local/share` | Library directory root |
 | `XDG_CONFIG_HOME` | `~/.config` | Config directory root |
+| `XDG_STATE_HOME` | `~/.local/state` | GUI window and visualizer state |
 | `XDG_RUNTIME_DIR` | `/tmp` | Socket directory root |
 
 ---

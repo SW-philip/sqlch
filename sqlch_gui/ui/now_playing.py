@@ -1,7 +1,9 @@
-"""Now Playing layout, stream management controls, and metadata rendering."""
+"""The Now Playing card: cover art, previous tracks, transport and volume."""
 
+import hashlib
 import html
 import json
+import subprocess
 import threading
 import time
 from collections import deque
@@ -18,9 +20,12 @@ _COVER_SIZE = 220     # keep in sync with .cover-art's min-width/min-height in c
 _PREVIOUS_SLOTS = 3  # matches the history deque's maxlen
 _HISTORY_TTL = 16 * 60  # seconds a previous track stays listed (~3 songs with talk)
 _HISTORY_JSON = XDG_CACHE / "sqlch" / "previous-tracks.json"
-_INFO_PANEL_WIDTH = 300  # fixed width for the info panel; wider than _COVER_SIZE so
-                         # the Codec/Bitrate/Buffer pills fit on one line without
-                         # wrapping -- the album art centers with padding to match.
+_INFO_PANEL_WIDTH = 300  # wide enough for the three pills on one line
+
+
+def _set_sink_volume(vol: float) -> None:
+    subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol:.2f}"],
+                   stdout=subprocess.DEVNULL)
 
 
 class NowPlayingPanel(Gtk.Box):
@@ -40,13 +45,13 @@ class NowPlayingPanel(Gtk.Box):
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         card.add_css_class("card")
 
-        # --- Row 1: header (nameplate, live plate, folder tabs) ---
+        # ---- header ----
         self.nav_column = NavColumn()
         self.nav_column.connect("nav-toggled", lambda nav, name: self.emit("nav-toggled", name))
         self.header = Header(self.nav_column, _INFO_PANEL_WIDTH)
         card.append(self.header)
 
-        # --- Row 2: album art, full card width, corner tags overlaid ---
+        # ---- cover art, corner tags overlaid ----
         self.cover_img = Gtk.Image()
         self.cover_img.set_pixel_size(_COVER_SIZE)
         self.cover_placeholder = Gtk.Label(label="♪")
@@ -78,8 +83,8 @@ class NowPlayingPanel(Gtk.Box):
         self.lbl_watched_tag.set_visible(False)
         self.cover_overlay.add_overlay(self.lbl_watched_tag)
 
-        # The card is showing another host's playback (window.py feeds it in
-        # when this host is idle); the transport controls then drive that host.
+        # Set while the card shows another host's playback (see window.py); the
+        # transport controls then drive that host.
         self._remote_host = None
         self.lbl_remote_tag = Gtk.Label()
         self.lbl_remote_tag.add_css_class("corner-tag")
@@ -88,24 +93,16 @@ class NowPlayingPanel(Gtk.Box):
         self.lbl_remote_tag.set_valign(Gtk.Align.START)
         self.lbl_remote_tag.set_visible(False)
         self.cover_overlay.add_overlay(self.lbl_remote_tag)
-        # Overlay on the cover (never a child that sizes it), so the card's
-        # height does not change when a toast appears.
         self.toast = Toast()
         self.cover_overlay.add_overlay(self.toast)
 
         card.append(self.cover_overlay)
 
-        # --- Row 3: info panel (Previous tracks) plus stream diagnostic pills ---
-        # Wrapped in a non-propagating ScrolledWindow pinned to the cover
-        # art's own measured width (same clip-content-not-window idiom the
-        # tracklist panels already use elsewhere in this codebase),
-        # so this row's width can never drive the window wider or narrower
-        # as station/track text or pill visibility changes -- only the
-        # fixed-size album art governs the card's width.
+        # ---- previous tracks and stream pills ----
+        # In a fixed-width ScrolledWindow, so no text can resize the player.
         info_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
 
-        # Always present with a fixed row count (3 single-line, ellipsized
-        # slots) so the card's height never changes as history fills in.
+        # a fixed number of one-line rows, so the height doesn't change either
         self.lbl_previous = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         heading = Gtk.Label(xalign=0.0)
         heading.set_markup("<b>PREVIOUS</b>")
@@ -124,9 +121,7 @@ class NowPlayingPanel(Gtk.Box):
             self._prev_rows.append(row)
         info_panel.append(self.lbl_previous)
 
-        # One fixed line: a wrapping row made the card (and every pane docked
-        # to its height) jump when "--" placeholders became real values.
-        # Short texts, ellipsized as a backstop, so nothing can push it wider.
+        # one line, ellipsized: wrapping made the card jump as values came in
         pills_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.pill_codec = Gtk.Label()
         self.pill_codec.set_tooltip_text("Codec")
@@ -148,16 +143,11 @@ class NowPlayingPanel(Gtk.Box):
         self.info_scroll.set_propagate_natural_height(True)
         self.info_scroll.set_size_request(_INFO_PANEL_WIDTH, -1)
         self.info_scroll.set_child(info_panel)
-        # A touch more than the card's uniform row spacing -- the art's
-        # matted frame/cutout shadow reads as visually heavier than the
-        # nav row above it, so the plain 4px spacing looked tighter here
-        # than the gap up top.
         self.info_scroll.set_margin_top(4)
         card.append(self.info_scroll)
 
         # The seek bar and timeshift strip come and go with what's playing;
-        # their slot keeps the tallest one's height so the card (and the
-        # panes docked to its height) never resizes when they appear.
+        # their slot keeps the taller one's height so the card never resizes.
         transport = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         transport.set_valign(Gtk.Align.START)
         transport.connect("realize", self._reserve_transport)
@@ -178,7 +168,7 @@ class NowPlayingPanel(Gtk.Box):
         transport.append(self.timeline)
         card.append(transport)
 
-        # --- Row 4: RecordBubble / stop-play toggle / pause | speaker + volume ramp ---
+        # ---- record, stop/play, pause | volume ----
         control_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 
         self.rec_bubble = RecordBubble()
@@ -255,9 +245,7 @@ class NowPlayingPanel(Gtk.Box):
         self.cover_stack.set_visible_child_name("placeholder")
 
     def _set_stale(self, stale: bool):
-        """Dim the info panel and cover art while stopped, without touching
-        their content -- the idle card keeps showing the last-known station
-        and track instead of collapsing to blank."""
+        """Dim the card while stopped; it keeps showing what played last."""
         for widget in (self.info_scroll, self.cover_stack):
             if stale:
                 widget.add_css_class("stale")
@@ -274,9 +262,7 @@ class NowPlayingPanel(Gtk.Box):
         self.pill_buffer.set_text("Buf --")
 
     def reset_ui(self):
-        """Initial, never-played state -- same dimmed/idle look as stopping
-        after a station has played, just with placeholder text instead of
-        last-known station/track."""
+        """The never-played state: dimmed, with placeholder text."""
         self.header.set_station("<b>STATION</b>  —")
         self.header.set_track("<i>Not Playing</i>")
         self.btn_toggle.set_icon_name("media-playback-start-symbolic")
@@ -296,8 +282,7 @@ class NowPlayingPanel(Gtk.Box):
         self._render_previous()
 
     def _load_history(self):
-        """Restore the previous-tracks list saved by an earlier run, so
-        closing and reopening the window doesn't wipe it."""
+        """Restore the previous-tracks list saved by an earlier run."""
         try:
             data = json.loads(_HISTORY_JSON.read_text())
             entries = [(a, t, float(ts)) for a, t, ts in data["history"]]
@@ -348,9 +333,6 @@ class NowPlayingPanel(Gtk.Box):
         name = html.escape(self._live_station_name or "Unknown Station")
         self.header.set_station(f"<b>STATION</b>  {freq_txt}{name}{suffix}")
 
-    def _update_previous_line(self):
-        self._render_previous()
-
     def _render_previous(self):
         self._prune_history()
         for i, row in enumerate(self._prev_rows):
@@ -367,9 +349,6 @@ class NowPlayingPanel(Gtk.Box):
 
     def update(self, resp: dict | None, icy: tuple[str | None, str | None]):
         if not resp or not resp.get("ok") or not resp.get("current"):
-            # Stopped: leave the last-rendered station/track/previous/cover
-            # in place (dimmed via _set_stale) instead of wiping them --
-            # only the LIVE tag is no longer accurate and gets hidden.
             self._set_stale(True)
             self.lbl_live_tag.set_visible(False)
             self.lbl_watched_tag.set_visible(False)
@@ -385,8 +364,6 @@ class NowPlayingPanel(Gtk.Box):
             return
         self.seek_bar.set_state(None, None)
         self.timeline.set_state(resp.get("timeshift"))
-        # resp["current"] is {"type": "station", "item": station}, not a
-        # flat station dict -- id/name/frequency live under "item".
         item = curr.get("item") or {}
         station_id = item.get("id")
         station_name = item.get("name") or "Unknown Station"
@@ -434,7 +411,7 @@ class NowPlayingPanel(Gtk.Box):
                 threading.Thread(target=self._async_fetch_cover, args=(artist, title), daemon=True).start()
 
         self._update_station_line()
-        self._update_previous_line()
+        self._render_previous()
 
     def _update_item(self, item: dict, resp: dict):
         self.lbl_live_tag.set_visible(False)
@@ -487,13 +464,11 @@ class NowPlayingPanel(Gtk.Box):
         self._send_async({"cmd": "seek", "pos": pos})
 
     def _async_fetch_cover(self, artist: str, title: str):
-        import time
-        time.sleep(3.0)  # give sqlch-enrich time to write enriched.json
+        time.sleep(3.0)  # give enrichment time to write enriched.json
         if self._cur_artist != artist or self._cur_title != title:
             return  # track already changed, bail
         path, mode = metadata.get_cover_info(artist, title)
         if mode == "remote" and path:
-            import hashlib
             h = hashlib.md5(f"{artist.lower()}|{title.lower()}".encode()).hexdigest()
             local_path = metadata.COVERS_DIR / f"{h}.jpg"
             if metadata.download_cover(path, local_path):
@@ -521,7 +496,7 @@ class NowPlayingPanel(Gtk.Box):
         self.btn_pause.set_sensitive(playing)
         self._show_paused(playing and paused)
 
-        # Block signals temporarily to prevent loopback configuration cascades
+        # the poll's own value must not go back out as a volume change
         self.vol_meter.handler_block(self._vol_handler)
         self.vol_adj.set_value(vol)
         self.vol_meter.handler_unblock(self._vol_handler)
@@ -572,15 +547,12 @@ class NowPlayingPanel(Gtk.Box):
             daemon.send({"cmd": "play", "query": "__last__"})
 
     def on_vol_changed(self, meter, val):
-        import subprocess
-        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{val:.2f}"], stdout=subprocess.DEVNULL)
+        _set_sink_volume(val)
 
     def on_boost_toggled(self, meter, active):
-        import subprocess
         if active:
             self._pre_boost_vol = self.vol_adj.get_value()
-            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.20"], stdout=subprocess.DEVNULL)
+            _set_sink_volume(1.2)
         else:
-            restore = self._pre_boost_vol if self._pre_boost_vol is not None else 0.0
-            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{restore:.2f}"], stdout=subprocess.DEVNULL)
+            _set_sink_volume(self._pre_boost_vol if self._pre_boost_vol is not None else 0.0)
             self._pre_boost_vol = None

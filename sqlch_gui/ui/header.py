@@ -1,6 +1,5 @@
-"""Top of the popup: nameplate, live plate (LED + track + station), and the
-folder-tab row (hosted, not owned -- NavColumn keeps its own signal/API).
-Modeled on uniremote's header (~/nixos/pkgs/uniremote/.../header.py)."""
+"""Top of the player: nameplate, live plate (LED, track, station) and the tab
+row, which NavColumn owns."""
 
 import random
 
@@ -29,9 +28,7 @@ def next_connected(prev_missed: int, got_reply: bool) -> tuple[int, bool]:
 
 
 def _plate_label(css_class: str) -> Gtk.Label:
-    # width_chars/max_width_chars=1 + hexpand: the label takes whatever width
-    # the pinned header gives it instead of dragging the popup wider with a
-    # long title (see the info-panel note in now_playing.py).
+    # 1 char natural width + hexpand: a long title can't widen the player
     label = Gtk.Label(xalign=0.0, hexpand=True)
     label.set_ellipsize(Pango.EllipsizeMode.END)
     label.set_single_line_mode(True)
@@ -49,14 +46,12 @@ class Header(Gtk.Box):
         self._connected = True
         self._station_markup = ""
 
-        # The nameplate strip is Now Playing's drag handle (a Gtk.WindowHandle).
         nameplate = Gtk.Label(label="SQLCH", xalign=0.0, hexpand=True)
         nameplate.add_css_class("sq-nameplate")
         self.nameplate_row = Gtk.Box()
         self.nameplate_row.add_css_class("sq-nameplate-row")
         self.nameplate_row.append(nameplate)
         self.nameplate_row.append(grip())
-        # The compositor moves the whole window from here (xdg_toplevel.move).
         self.nameplate_handle = Gtk.WindowHandle()
         self.nameplate_handle.set_child(self.nameplate_row)
         self.append(self.nameplate_handle)

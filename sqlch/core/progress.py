@@ -5,12 +5,10 @@ reads the file directly, every write replaces it atomically."""
 
 import json
 import logging
-import os
-import tempfile
 import threading
 import time
 
-from sqlch.core.paths import data_dir
+from sqlch.core.paths import data_dir, write_private
 
 log = logging.getLogger(__name__)
 
@@ -42,18 +40,7 @@ def read_all() -> dict:
 
 
 def _write(rows: dict) -> None:
-    path = _path()
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=FILE + ".")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(rows, f, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_private(_path(), json.dumps(rows, indent=2))
 
 
 def get(source: str, id: str) -> dict | None:

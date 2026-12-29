@@ -10,6 +10,8 @@ import requests
 
 from sqlch.core import accounts
 from sqlch.core.paths import cache_dir, write_private
+from sqlch.core.spotify_auth import api_base, auth_base
+from sqlch.core.tracks import track_key
 
 CACHE_TTL = 60 * 60 * 24 * 30  # 30 days
 
@@ -22,28 +24,16 @@ def _artist_cache() -> Path:
     return cache_dir() / 'spotify_artists.json'
 
 
+def _album_cache() -> Path:
+    return cache_dir() / 'spotify_albums.json'
+
+
 def _token_cache() -> Path:
     return cache_dir() / 'spotify_token.json'
 
 
-def _spotify_base() -> str:
-    return os.environ.get("SQLCH_SPOTIFY_BASE", "https://api.spotify.com/v1")
-
-
-def _spotify_auth_base() -> str:
-    return os.environ.get("SQLCH_SPOTIFY_AUTH_BASE", "https://accounts.spotify.com")
-
-
 def _now() -> int:
     return int(time.time())
-
-
-def _norm(s: str) -> str:
-    return ' '.join(s.lower().strip().split())
-
-
-def _key(artist: str, track: str) -> str:
-    return f'{_norm(artist)}::{_norm(track)}'
 
 
 def _similar(a: str, b: str) -> float:
@@ -75,7 +65,7 @@ def _get_token() -> str | None:
         return None
     auth = base64.b64encode(f'{cid}:{sec}'.encode()).decode()
     r = requests.post(
-        f'{_spotify_auth_base()}/api/token',
+        f'{auth_base()}/api/token',
         headers={'Authorization': f'Basic {auth}'},
         data={'grant_type': 'client_credentials'},
         timeout=8,
@@ -90,7 +80,7 @@ def _get_token() -> str | None:
 def _search_track(artist: str, track: str, token: str) -> dict | None:
     q = f'artist:"{artist}" track:"{track}"'
     r = requests.get(
-        f'{_spotify_base()}/search',
+        f'{api_base()}/search',
         headers={'Authorization': f'Bearer {token}'},
         params={'q': q, 'type': 'track', 'limit': 3},
         timeout=8,
@@ -115,7 +105,7 @@ def _artist_genres(artist_id: str, token: str) -> list[str]:
         return cache[artist_id].get('genres', [])
 
     r = requests.get(
-        f'{_spotify_base()}/artists/{artist_id}',
+        f'{api_base()}/artists/{artist_id}',
         headers={'Authorization': f'Bearer {token}'},
         timeout=8,
     )
@@ -127,27 +117,19 @@ def _artist_genres(artist_id: str, token: str) -> list[str]:
     return genres
 
 
-def _album_cache() -> Path:
-    return cache_dir() / 'spotify_albums.json'
-
-
 def get_album_tracks(album_id: str, token: str) -> list[dict]:
-    """
-    Fetch all tracks for a given album ID, handling pagination over 50 tracks.
-    Cached indefinitely by album_id in spotify_albums.json.
-    """
+    """Every track on an album, cached for good; [] if the fetch fails."""
     cache_path = _album_cache()
     cache = _load_json(cache_path)
 
     if album_id in cache:
         cached_tracks = cache[album_id].get('tracks', [])
-        # Self-heal caches written before duration_ms was captured, rather
-        # than withholding it forever for albums seen before this field existed.
+        # refetch albums cached before duration_ms was captured
         if not cached_tracks or 'duration_ms' in cached_tracks[0]:
             return cached_tracks
 
     tracks = []
-    url = f'{_spotify_base()}/albums/{album_id}/tracks'
+    url = f'{api_base()}/albums/{album_id}/tracks'
     params: dict[str, Any] = {'limit': 50}
 
     try:
@@ -168,12 +150,10 @@ def get_album_tracks(album_id: str, token: str) -> list[dict]:
                     "duration_ms": item.get('duration_ms'),
                 })
 
-            url = data.get('next')  # Follow pagination loop
+            url = data.get('next')
     except Exception:
-        # Network errors treated as no tracklist for this pass, don't write cache
-        return []
+        return []  # not cached, so the next lookup tries again
 
-    # Ensure track order integrity
     tracks.sort(key=lambda t: t.get('number', 0))
 
     cache[album_id] = {'tracks': tracks, 'ts': _now()}
@@ -182,12 +162,9 @@ def get_album_tracks(album_id: str, token: str) -> list[dict]:
 
 
 def enrich(artist: str, track: str) -> dict[str, Any] | None:
-    """
-    Cache-first Spotify enrichment.
-    Returns canonical enriched metadata or None if no confident match.
-    """
+    """Cache-first Spotify lookup; None without a confident match."""
     cache = _load_json(_track_cache())
-    k = _key(artist, track)
+    k = track_key(artist, track)
     if k in cache:
         entry = cache[k]
         entry_tracklist = entry.get('tracklist')
@@ -206,7 +183,6 @@ def enrich(artist: str, track: str) -> dict[str, Any] | None:
     album = item['album']
     primary_artist = item['artists'][0]
 
-    # Capture album ID and fetch tracklist
     album_id = album['id']
     tracklist = get_album_tracks(album_id, token)
 

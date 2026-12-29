@@ -1,10 +1,8 @@
-"""Persistence layer for station curation: schema and connection helper.
+"""SQLite store for station curation. Nothing calls it yet: the rest of
+docs/superpowers/specs/2026-07-20-station-curation-design.md is not built.
 
-SQLite connections aren't safe to share across threads, so this module never
-caches or holds one at module scope — `connect()` is a plain factory, and
-every other function in this package (see later curation tasks) takes an
-explicit `conn` parameter and lets the caller own its lifecycle.
-"""
+SQLite connections can't be shared across threads, so callers own one from
+connect() and pass it in."""
 
 from __future__ import annotations
 
