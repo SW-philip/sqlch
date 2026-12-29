@@ -257,7 +257,7 @@ class TestSession(unittest.TestCase):
         self._start(mode="full")
         recorder.on_track_change("Neu!", "Hallogallo")
         with mock.patch.object(recorder, "_finalize",
-                               return_value=self.root / "KEXP 90.3" / "s.m4a") as fin:
+                               return_value=self.root / "KEXP 90.3" / "s.m4a"):
             (self.root / "KEXP 90.3").mkdir(parents=True, exist_ok=True)
             recorder.stop()
             recorder._join_finalizers()

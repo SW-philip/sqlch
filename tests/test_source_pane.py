@@ -250,7 +250,6 @@ class TestPane(unittest.TestCase):
 
 class TestPlayErrors(unittest.TestCase):
     def _play_with(self, resp):
-        from unittest import mock
         p = make(Fake(), play=None, send=lambda m: resp)
         p._play = p._daemon_play
         p.on_shown()
