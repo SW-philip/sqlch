@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -109,6 +110,16 @@ class TestPaneWindow(unittest.TestCase):
         w.fullscreen = lambda: calls.append("fs")
         w.toggle_view("full")
         self.assertEqual(calls, [])
+
+    def test_double_click_cannot_maximize_a_pane_without_a_restore_button(self):
+        w = self.make()
+        states = []
+        gesture = mock.Mock(set_state=states.append)
+        w._on_handle_pressed(gesture, 1, 0, 0)
+        self.assertEqual(states, [], "a single press must still drag")
+        w._on_handle_pressed(gesture, 2, 0, 0)
+        self.assertEqual(states, [Gtk.EventSequenceState.CLAIMED])
+        self.assertFalse(hasattr(self.make(expandable=True), "_press"))
 
     def test_view_change_updates_classes_handle_and_panel(self):
         p = FakePanel()

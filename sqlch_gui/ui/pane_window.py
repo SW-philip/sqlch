@@ -60,6 +60,12 @@ class PaneWindow(Gtk.Window):
 
         self.drag = Gtk.WindowHandle()
         self.drag.set_child(self.handle)
+        if not expandable:
+            # A WindowHandle maximizes on double-click, and this header has no
+            # button to restore it.
+            self._press = Gtk.GestureClick()
+            self._press.connect("pressed", self._on_handle_pressed)
+            self.handle.add_controller(self._press)
         self.card.append(self.drag)
 
         if scroll:
@@ -80,6 +86,10 @@ class PaneWindow(Gtk.Window):
             self.add_controller(keys)
             self.connect("notify::fullscreened", lambda *_a: self._view_changed())
             self.connect("notify::maximized", lambda *_a: self._view_changed())
+
+    def _on_handle_pressed(self, gesture, n_press, _x, _y):
+        if n_press >= 2:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
     def set_panel(self, panel):
         self.panel = panel
