@@ -21,6 +21,8 @@ class Base(unittest.TestCase):
         self.player.current.return_value = None
         self.player.can_skip.return_value = False
         self.player.item_progress.return_value = (None, None)
+        self.player.queued.return_value = None
+        transport._refused = None
         self.library = self.patch(mock.patch.object(transport, "library"))
         self.notify = self.patch(mock.patch.object(transport, "notify"))
         self.src = mock.Mock()
@@ -496,6 +498,118 @@ class TestTick(Base):
         self.player.playback_ended.return_value = True
         transport.tick()
         self.player.stop.assert_not_called()
+
+
+class TestPreload(Base):
+    """Near the end of an item the tick hands mpv the next one, and the queue
+    catches up once mpv has gone on to it."""
+
+    def setUp(self):
+        super().setUp()
+        self.player.current.return_value = {"type": "item", "item": A}
+        self.player.playback_ended.return_value = False
+        self.player.item_progress.return_value = (190.0, 200.0)
+        self.player.enqueue.side_effect = self.enqueue
+        self.player.dequeue.side_effect = lambda: self.hold(None)
+        self.player.follow_queued.side_effect = lambda: False
+        self.a, self.b, self.c = self.item(A), self.item(B), self.item(C)
+        self.playing(self.a)
+
+    def hold(self, tag):
+        self.player.queued.return_value = tag
+
+    def enqueue(self, target, item, tag):
+        self.hold(tag)
+        return True
+
+    def mpv_moves_on(self):
+        def follow():
+            self.hold(None)
+            return True
+        self.player.follow_queued.side_effect = follow
+
+    def enqueued(self):
+        return [c.args[0] for c in self.player.enqueue.call_args_list]
+
+    def test_hands_over_the_head_once_without_touching_the_queue(self):
+        playqueue.add(self.b)
+        transport.tick()
+        transport.tick()
+        self.assertEqual(self.enqueued(), ["target:b"])
+        s = self.state()
+        self.assertEqual((s["now"], s["entries"]), (self.a, [self.b]))
+
+    def test_not_before_the_last_seconds_or_without_a_duration(self):
+        playqueue.add(self.b)
+        for progress in ((100.0, 200.0), (190.0, None), (None, None)):
+            self.player.item_progress.return_value = progress
+            transport.tick()
+        self.assertEqual(self.enqueued(), [])
+
+    def test_a_station_or_an_empty_queue_is_not_preloaded(self):
+        transport.tick()
+        playqueue.add(self.station())
+        transport.tick()
+        self.assertEqual(self.enqueued(), [])
+
+    def test_an_edited_queue_replaces_the_preload(self):
+        playqueue.add(self.b)
+        transport.tick()
+        playqueue.add(self.c, play_next=True)
+        transport.tick()
+        self.player.dequeue.assert_called_once_with()
+        self.assertEqual(self.enqueued(), ["target:b", "target:c"])
+
+    def test_a_refused_or_unresolvable_item_is_tried_once_and_silently(self):
+        playqueue.add(self.b)
+        self.player.enqueue.side_effect = lambda *a: False
+        transport.tick()
+        transport.tick()
+        self.assertEqual(len(self.enqueued()), 1)
+        playqueue.add(self.c, play_next=True)
+        self.src.resolve.side_effect = OSError("gone")
+        self.src.resolve.reset_mock()
+        transport.tick()
+        transport.tick()
+        self.assertEqual(self.src.resolve.call_count, 1)
+        self.notify.notify.assert_not_called()
+
+    def test_queue_catches_up_when_mpv_moves_on(self):
+        playqueue.add(self.b)
+        playqueue.add(self.c)
+        transport.tick()
+        self.mpv_moves_on()
+        self.player.item_progress.return_value = (0.2, 200.0)
+        transport.tick()
+        s = self.state()
+        self.assertEqual((s["now"], s["entries"], s["history"]), (self.b, [self.c], [self.a]))
+        self.player.play_target.assert_not_called()
+
+    def test_context_catches_up_too(self):
+        playqueue.set_context([A, B, C], "a")
+        transport.tick()
+        self.assertEqual(self.enqueued(), ["target:b"])
+        self.assertEqual(self.state()["context"]["index"], 0)
+        self.mpv_moves_on()
+        transport.park()  # any call catches up, not only the tick
+        s = self.state()
+        self.assertEqual((s["context"]["index"], s["now"]["item"]), (1, B))
+
+    def test_next_right_after_the_switch_skips_to_the_one_after(self):
+        playqueue.add(self.b)
+        playqueue.add(self.c)
+        transport.tick()
+        self.mpv_moves_on()
+        transport.next_cmd()
+        self.assertEqual(self.played_ids(), ["c"])
+
+    def test_a_preload_that_will_not_load_is_not_blamed_on_the_finished_item(self):
+        playqueue.add(self.b)
+        transport.tick()
+        self.player.playback_failed.return_value = True
+        transport.tick()
+        self.notify.notify.assert_not_called()
+        self.assertEqual(self.played_ids(), ["b"])
 
 
 class TestTickFailures(Base):

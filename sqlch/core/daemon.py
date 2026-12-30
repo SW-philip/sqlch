@@ -22,7 +22,6 @@ def _reply(conn: socket.socket, obj: dict[str, Any]):
 
 
 TRACK_EVERY = 5  # seconds between playhead samples
-TICK_EVERY = 1   # seconds between end-of-playback checks
 _FLUSH_BEFORE = {'stop', 'play', 'play_item', 'next', 'prev', 'queue_play', 'set_mode'}
 
 
@@ -60,7 +59,7 @@ def _track_loop() -> None:
 
 def _tick_loop() -> None:
     while True:
-        time.sleep(TICK_EVERY)
+        time.sleep(transport.tick_delay())
         try:
             transport.tick()
         except Exception:

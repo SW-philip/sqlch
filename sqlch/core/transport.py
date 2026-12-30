@@ -16,9 +16,11 @@ log = logging.getLogger(__name__)
 RESTART_AFTER = 3.0   # prev restarts the playing item when it is further in than this
 NEAR_END = 10.0       # a parked item this close to its end starts over
 MAX_FAILS = 3         # consecutive unplayable entries before advance gives up
+PRELOAD_SECS = 20.0   # how long before the end mpv is handed the next item
 
 _lock = threading.RLock()
 _dead = 0  # items in a row that failed to load; the tick gives up at MAX_FAILS
+_refused = None  # key of the next item that can't be preloaded, so the tick asks once
 
 
 class PlayError(Exception):
@@ -29,6 +31,7 @@ def _locked(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _lock:
+            _follow_player()  # mpv may have gone on to the preloaded item since
             return fn(*args, **kwargs)
     return wrapper
 
@@ -42,16 +45,22 @@ def _resume_start(pos, dur) -> float | None:
     return float(pos)
 
 
-def _play_item(item: dict, start: float | None = None, mode: str | None = None) -> None:
+def _resolve(item: dict, mode: str | None = None):
     src = sources.REGISTRY.get(item.get("source"))
     if src is None:
         raise PlayError(f"unknown source: {item.get('source')}")
     if mode is not None and mode not in dict(getattr(src, "PLAY_MODES", ())).values():
         raise PlayError(f"unknown play mode: {mode}")
     try:
-        target = src.resolve(item, mode=mode) if mode else src.resolve(item)
+        return src.resolve(item, mode=mode) if mode else src.resolve(item)
     except Exception as e:
         raise PlayError(f"resolve failed: {e}") from e
+
+
+def _play_item(item: dict, start: float | None = None, mode: str | None = None) -> None:
+    global _refused
+    target = _resolve(item, mode)
+    _refused = None
     player.play_target(target, item, start=start)
 
 
@@ -185,6 +194,71 @@ def advance() -> bool:
     return False
 
 
+def _next_up() -> tuple[tuple | None, dict | None]:
+    """(key, entry) of what advance would play, left where it is."""
+    state = playqueue.read()
+    if state["entries"]:
+        entry = state["entries"][0]
+        return ("queue", entry["uid"]), entry
+    ctx = state["context"]
+    if not ctx or ctx["index"] + 1 >= len(ctx["items"]):
+        return None, None
+    n = ctx["index"] + 1
+    try:
+        return ("context", n), playqueue.make_entry("item", ctx["items"][n])
+    except ValueError:
+        return None, None
+
+
+def _preload(cur: dict) -> None:
+    """Near the end of an item, hand mpv the next one so there is no gap."""
+    global _refused
+    if cur.get("handoff"):
+        return
+    key, entry = _next_up()
+    waiting = player.queued()
+    if waiting is not None:
+        if waiting[0] == key:
+            return
+        player.dequeue()  # the queue was edited after the preload
+        if player.queued() is not None:
+            return  # too late, it is playing; the next call follows it
+    if key is None or key == _refused or entry["kind"] != "item":
+        return
+    pos, dur = player.item_progress()
+    if not all(isinstance(v, (int, float)) for v in (pos, dur)) or dur - pos > PRELOAD_SECS:
+        return
+    try:
+        ok = player.enqueue(_resolve(entry["item"]), entry["item"], (key, entry))
+    except PlayError:
+        ok = False  # advance tries again at the end, and reports it
+    if not ok:
+        _refused = key
+
+
+def _follow_player() -> None:
+    """Do advance's bookkeeping when mpv went on to the preloaded item."""
+    global _dead
+    waiting = player.queued()
+    if waiting is None or not player.follow_queued():
+        return
+    _dead = 0
+    finished = playqueue.read()["now"]
+    (kind, ref), entry = waiting
+    if kind == "queue":
+        playqueue.remove(ref)
+    else:
+        playqueue.next_in_context()
+    playqueue.set_now(entry)
+    if finished:
+        playqueue.push_history(finished)
+
+
+def tick_delay() -> float:
+    """Seconds to the next tick: short while mpv may switch items by itself."""
+    return 0.25 if player.queued() is not None else 1.0
+
+
 def _cycle_station(forward: bool) -> None:
     cur = player.current()
     if cur:
@@ -275,7 +349,8 @@ def tick() -> None:
     cur = player.current()
     if not cur or cur.get("type") != "item":
         return
-    if player.playback_ended():
+    # idle with an item preloaded: this one ended and the preloaded one didn't load
+    if player.playback_ended() or (player.queued() is not None and player.playback_failed()):
         _dead = 0
     elif player.playback_failed():
         _dead += 1
@@ -287,6 +362,7 @@ def tick() -> None:
             notify.notify("sqlch", "Queue stopped: too many entries failed to play")
             return
     else:
+        _preload(cur)
         return
     if advance():
         return

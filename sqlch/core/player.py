@@ -14,7 +14,7 @@ from sqlch.core import enrich, handoff, library, notify
 from sqlch.core.paths import runtime_dir
 from sqlch.core.tracks import split_title
 from sqlch.core.urlcheck import is_stream_url, require_stream_url
-from sqlch.sources.base import make_item
+from sqlch.sources.base import Target, make_item
 from sqlch.sources.youtube import ytdlp_path
 
 
@@ -37,6 +37,8 @@ def mpris_plugin() -> str | None:
 _current: dict[str, Any] | None = None
 _handoff_seen_playing = False  # the current handoff item was observed playing
 _item_started: float | None = None  # monotonic time play_target last started an mpv item
+_target: Target | None = None  # what _current was started from, for mpv items
+_queued: dict[str, Any] | None = None  # the item mpv plays next by itself, see enqueue()
 _preview_timer: threading.Timer | None = None
 _metadata_thread: threading.Thread | None = None
 _metadata_stop = threading.Event()
@@ -57,14 +59,10 @@ def _mpv_ipc(cmd: dict[str, Any], timeout: float = 0.5) -> dict[str, Any] | None
             s.settimeout(timeout)
             s.connect(str(sock))
             s.sendall((json.dumps(cmd) + "\n").encode())
-            buf = b""
-            while not buf.endswith(b"\n"):
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-        if buf.strip():
-            return json.loads(buf.decode())
+            for line in s.makefile("rb"):
+                resp = json.loads(line)
+                if "event" not in resp:  # mpv sends events to every client, unasked
+                    return resp
     except Exception:
         return None
     return None
@@ -270,7 +268,8 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
     if video:
         args += ["--wayland-app-id=sqlch-video", "--hwdec=auto-safe"]
     else:
-        args.append("--no-video")
+        # prefetch opens the item enqueue() appended before the current one ends
+        args += ["--no-video", "--prefetch-playlist=yes", "--replaygain=album"]
     if preview:
         args.append("--volume=60")
     if start:
@@ -315,7 +314,7 @@ def _spawn_mpv(url: str, *, video: bool = False, preview: bool = False,
 # ---- public API ----
 
 def stop(notify_user: bool = True) -> None:
-    global _current, _preview_timer
+    global _current, _target, _queued, _preview_timer
     if _preview_timer:
         _preview_timer.cancel()
         _preview_timer = None
@@ -324,7 +323,7 @@ def stop(notify_user: bool = True) -> None:
     if _current and _current.get("handoff"):
         handoff.stop(_current["handoff"])
     _kill_existing()
-    _current = None
+    _current = _target = _queued = None
     if notify_user:
         notify.notify("sqlch", "Playback stopped")
 
@@ -374,13 +373,19 @@ def play_station(station: dict[str, Any]) -> None:
         _metadata_thread.start()
 
 
-def play_target(target, item: dict[str, Any], start: float | None = None) -> None:
-    global _current, _item_started, _handoff_seen_playing
-    stop(notify_user=False)
+def _announce(target: Target, item: dict[str, Any]) -> dict[str, Any]:
+    """Notify that an item plays; return it with the target's art filled in."""
     meta = target.meta or {}
     notify.notify("sqlch", f"NOW PLAYING\n{meta.get('title') or item.get('title', '')}")
     if meta.get("art") and not item.get("art"):
         item = {**item, "art": meta["art"]}
+    return item
+
+
+def play_target(target: Target, item: dict[str, Any], start: float | None = None) -> None:
+    global _current, _target, _item_started, _handoff_seen_playing
+    stop(notify_user=False)
+    item = _announce(target, item)
     if target.handoff:
         _handoff_seen_playing = False
         handoff.play(target.handoff, target.url, target.context)
@@ -391,7 +396,67 @@ def play_target(target, item: dict[str, Any], start: float | None = None) -> Non
         extra["start"] = start
     _spawn_mpv(target.url, video=target.video, **extra)
     _current = {"type": "item", "item": item}
+    _target = target
     _item_started = time.monotonic()
+
+
+# ---- gapless: the next item, handed to the running mpv ----
+
+def _same_mpv(a: Target, b: Target) -> bool:
+    """Whether one mpv process can play both. Headers are set for the whole
+    process, so a mismatch would send one server's auth to another."""
+    return (a.headers == b.headers
+            and not any(t.video or t.handoff or _ytdl_path(t.url) for t in (a, b)))
+
+
+def enqueue(target: Target, item: dict[str, Any], tag: Any) -> bool:
+    """Have mpv go on to target when the playing item ends. False when this
+    pair needs a fresh mpv instead."""
+    global _queued
+    if _target is None or not _same_mpv(_target, target):
+        return False
+    # --start is process-wide too: undo a resume point given for the first item.
+    # "none", not 0: any seek drops the ~0.2 s of the old item still in the
+    # audio buffer.
+    resp = _mpv_ipc({"command": ["loadfile", target.url, "append", -1, {"start": "none"}]})
+    if not resp or resp.get("error") != "success":
+        return False
+    _queued = {"id": resp["data"]["playlist_entry_id"], "target": target,
+               "item": item, "tag": tag}
+    return True
+
+
+def queued() -> Any:
+    """The tag of the item mpv plays next, or None."""
+    return _queued["tag"] if _queued else None
+
+
+def dequeue() -> None:
+    """Take the queued item back, unless mpv is already playing it."""
+    global _queued
+    if _queued is None:
+        return
+    mpv_command("playlist-clear")  # keeps the entry that is playing
+    if not _on_queued():
+        _queued = None
+
+
+def _on_queued() -> bool:
+    return any(e.get("current") and e.get("id") == _queued["id"]
+               for e in mpv_get("playlist") or [])
+
+
+def follow_queued() -> bool:
+    """Catch up once mpv has moved on to the queued item."""
+    global _current, _target, _queued, _item_started
+    if _queued is None or not _on_queued():
+        return False
+    q = _queued
+    _current = {"type": "item", "item": _announce(q["target"], q["item"])}
+    _target, _queued = q["target"], None
+    _item_started = time.monotonic()
+    mpv_command("playlist-clear")  # drops the finished entry
+    return True
 
 
 def seek(pos: float) -> None:
