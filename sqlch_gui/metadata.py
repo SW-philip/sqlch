@@ -1,7 +1,6 @@
 """ICY titles, the enrichment cache and cover art."""
 
 import hashlib
-import html
 import json
 import re
 import subprocess
@@ -9,32 +8,9 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from sqlch.core.tracks import split_title, track_key
+from sqlch.core.tracks import parse_icy, track_key
 from . import COVERS_DIR, ENRICHED_JSON
 from .daemon import mpv_get_property
-
-
-def _parse_iheart(title: str) -> tuple[str | None, str | None]:
-    """iHeart wraps titles in tracking attrs: Artist - text="Song" song_spot="M" ..."""
-    spot = re.search(r'song_spot="(\w)"', title)
-    if spot and spot.group(1).upper() != "M":
-        return None, None  # promo/ad spot, not music
-    song_m = re.search(r'text="([^"]*)"', title)
-    artist_m = re.match(r'^(.*?)\s*-\s*text=', title)
-    song = song_m.group(1).strip() if song_m else ""
-    artist = artist_m.group(1).strip() if artist_m else ""
-    if not artist and not song:
-        return None, None
-    return artist or None, song or None
-
-
-def parse_icy(title: str) -> tuple[str | None, str | None]:
-    if not title:
-        return None, None
-    title = html.unescape(title)
-    if "song_spot=" in title:
-        return _parse_iheart(title)
-    return split_title(title)
 
 
 def download_cover(url: str, dest_path: Path) -> bool:

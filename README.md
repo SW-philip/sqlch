@@ -32,6 +32,7 @@ in as a *source*.
 - **Radio timeshift** — a rolling one-hour seekable buffer on live streams
 - A **queue** — drag stations and tracks from any source into the Playlist pane (or use *Add to queue* / *Play next* in a row's menu); finished items advance to the next entry or the next item in the list you started from, and a RADIO / MEDIA toggle decides what next/prev and your media keys walk
 - **Gapless playback** — the next local, Jellyfin, or podcast track is handed to mpv before the current one ends; ReplayGain tags are honoured (album gain, else track), and untagged audio and radio are turned down 10 dB to match
+- **Station curation** — a station added from a search is sampled for two weeks; if somebody clearly programs it and it plays things you haven't heard, it becomes a preset
 - **Stream recording** — bit-perfect capture of the raw stream via mpv, remuxed losslessly (no re-encode) into a tagged file per station
 - **Favorites, follows, and watch progress** — star anything, follow podcasts and YouTube channels (new uploads arrive as in-app toasts), and resume videos where you left off
 - An **MPRIS2 player** — integrates with desktop environments via D-Bus (playerctl, waybar, etc.)
@@ -103,7 +104,8 @@ sqlch/
 │   ├── accounts.py      # Keys entered in the GUI, and checking them
 │   ├── spotify_auth.py  # Spotify user login (PKCE) and token refresh
 │   ├── icyprobe.py      # Fetches a station's ICY StreamTitle without starting playback
-│   ├── curation_db.py   # Heard-track store for station curation (not in use yet)
+│   ├── curation.py      # Probation for new stations, and who makes the presets
+│   ├── curation_db.py   # SQLite store behind curation.py
 │   ├── awake.py         # Keeps the screen on while a video plays
 │   ├── urlcheck.py      # Which URLs may reach a player
 │   └── notify.py        # Desktop notifications
@@ -301,7 +303,8 @@ may not follow.
 
 ```bash
 sqlch list                       # list saved stations
-sqlch info <id>                  # show station details
+sqlch presets                    # stations that made it through probation
+sqlch info <id>                  # show station details, and how probation is going
 sqlch add <number|name>          # save a result of the last search
 sqlch edit <id>                  # edit station metadata in $EDITOR
 sqlch rm <id>                    # remove a station

@@ -4,7 +4,7 @@ import html
 import threading
 
 from gi.repository import Gtk, GLib
-from .. import library, radiobrowser
+from .. import daemon, library, radiobrowser
 from .banner import RibbonBanner, PennantTag
 
 GENRE_TAGS = ["Jazz", "News", "Rock", "Electronic", "Classical", "Talk", "Ambient", "Sports", "80s"]
@@ -226,5 +226,11 @@ class DiscoverPanel(Gtk.Box):
 
     def on_import(self, station: dict):
         err = library.add_url(station["name"], station["url"])
-        if not err and self.win:
+        if err:
+            return
+        # the daemon answers with a toast once it has checked the stream
+        daemon.send({"cmd": "curate",
+                     "id": library.station_id(station["name"], station["url"]),
+                     "tags": station.get("tags"), "bitrate": station.get("bitrate")})
+        if self.win:
             self.win.trigger_library_refresh()

@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlch.core import awake, discover, follows, library, player, playqueue, progress, transport, watcher
+from sqlch.core import awake, curation, discover, follows, library, player, playqueue, progress, transport, watcher
 from sqlch.core.paths import runtime_dir
 from sqlch.core.urlcheck import is_http, is_stream_url
 from sqlch.sources import youtube
@@ -64,6 +64,15 @@ def _tick_loop() -> None:
             transport.tick()
         except Exception:
             pass
+
+
+def _admit(st: dict[str, Any], tags: Any, bitrate: Any) -> None:
+    reason = curation.admit(st['id'], st['url'], tags,
+                            bitrate if isinstance(bitrate, int) else None)
+    if reason:
+        watcher.push(f"{st['name']}: no probation, {reason}")
+    else:
+        watcher.push(f"{st['name']} is on probation for {curation.PROBATION_DAYS} days")
 
 
 def _handle(msg: dict[str, Any]) -> dict[str, Any]:
@@ -266,6 +275,14 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         except ValueError as e:
             return {'ok': False, 'error': str(e)}
         return {'ok': True}
+    if cmd == 'curate':
+        st = next((s for s in library.list_stations() if s['id'] == msg.get('id')), None)
+        if st is None or not is_stream_url(st['url']):
+            return {'ok': False, 'error': 'unknown station'}
+        # the title probe can sit through a pre-roll ad, so don't hold the socket
+        threading.Thread(target=_admit, args=(st, msg.get('tags'), msg.get('bitrate')),
+                         daemon=True, name='admit').start()
+        return {'ok': True}
     if cmd == 'drain_notices':
         return {'ok': True, 'notices': watcher.drain()}
     return {'ok': False, 'error': f'unknown cmd: {cmd}'}
@@ -276,6 +293,7 @@ def run_daemon():
     from sqlch.core import mpris_daemon  # needs gi and pydbus, which a plain virtualenv lacks
     threading.Thread(target=mpris_daemon.main, daemon=True, name='mpris').start()
     watcher.start(youtube.fetch_feed, youtube.poll_seconds)
+    curation.start(watcher.push)
     try:
         playqueue.set_now(None)  # mpv did not survive the restart; nothing is playing
     except Exception:

@@ -52,6 +52,27 @@ class TestStationRowStarButton(_LibraryBackedTestCase):
         self.assertEqual(star.get_icon_name(), "starred-symbolic")
 
 
+class TestCuration(_LibraryBackedTestCase):
+    def test_import_from_discover_asks_the_daemon_to_curate(self):
+        from sqlch_gui.ui import discover
+        station = {"name": "Some FM", "url": "http://some.fm/s", "tags": "rock", "bitrate": 128}
+        panel = Mock(win=Mock())
+        with patch.object(discover.daemon, "send") as send:
+            discover.DiscoverPanel.on_import(panel, station)
+            discover.DiscoverPanel.on_import(panel, station)  # already there
+        send.assert_called_once_with({"cmd": "curate", "id": library.get_station_list()[0]["id"],
+                                      "tags": "rock", "bitrate": 128})
+
+    def test_rows_carry_the_curation_mark(self):
+        library.add_url("One", "http://example.com/1")
+        library.add_url("Two", "http://example.com/2")
+        with patch("sqlch.core.curation.states", return_value={"one": {"status": "preset"}}):
+            panel = _make_panel()
+        one, two = (panel._rows_map[i][0][0]._badge for i in ("one", "two"))
+        self.assertEqual((one.get_text(), one.get_visible()), ("◆", True))
+        self.assertFalse(two.get_visible())
+
+
 def _iter_rows(list_box):
     row = list_box.get_first_child()
     while row is not None:

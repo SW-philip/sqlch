@@ -90,5 +90,10 @@ def start(fetch, interval: Callable[[], float]) -> None:
                      daemon=True, name="watcher").start()
 
 
+def push(text: str) -> None:
+    if _watcher:
+        _watcher._push(text)
+
+
 def drain() -> list[str]:
     return _watcher.drain() if _watcher else []

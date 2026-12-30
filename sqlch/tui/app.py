@@ -7,7 +7,7 @@ from textual.binding import Binding
 from textual.reactive import reactive
 
 from sqlch.core.discover import search as rb_search
-from sqlch.core import player, library
+from sqlch.core import curation, player, library
 from sqlch.core.player import now_playing_info
 
 
@@ -195,8 +195,11 @@ class SQLCH(App):
         stations = library.list_stations()
         if not stations:
             return
+        states = curation.states()
         for st in stations:
-            self.library_view.append(ListItem(Label(f"{st['id']}  {st['name']}")))
+            badge = curation.badge(states.get(st["id"]))
+            mark = f"  {badge[0]}" if badge else ""
+            self.library_view.append(ListItem(Label(f"{st['id']}  {st['name']}{mark}")))
 
     def action_refresh_library(self) -> None:
         self.refresh_library()
@@ -286,11 +289,25 @@ class SQLCH(App):
         if not urls:
             self.set_status("Nothing selected.")
             return
+        known = {st["id"] for st in library.list_stations()}
+        new = []
         for url in urls:
             st = self._discover_results.get(url)
             if st:
-                library.add_discovered_station(st)
+                added = library.add_discovered_station(st)
+                if added["id"] not in known:
+                    known.add(added["id"])
+                    new.append(added)
         self.set_status(f"Added {len(urls)} station(s).")
+        if new:
+            threading.Thread(target=self._admit, args=(new,), daemon=True).start()
+
+    def _admit(self, stations: list[dict]) -> None:
+        for st in stations:
+            reason = curation.admit(st["id"], st["url"], st["tags"], st["stream"].get("bitrate"))
+            outcome = f"no probation, {reason}" if reason else "on probation"
+            self.call_from_thread(self.set_status, f"{st['name']}: {outcome}")
+        self.call_from_thread(self.refresh_library)
 
     def _highlighted(self) -> dict | None:
         idx = self.results.highlighted

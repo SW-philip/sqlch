@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import NoReturn
 from urllib.parse import urlparse
 
-from sqlch.core import client, discover, library, player, playqueue
+from sqlch.core import client, curation, curation_db, discover, library, player, playqueue
 from sqlch.core.daemon import run_daemon
 from sqlch.core.urlcheck import is_stream_url
 
@@ -28,6 +28,7 @@ HELP = (
     '\n'
     'Library:\n'
     '  sqlch list\n'
+    '  sqlch presets                    (stations that made it through probation)\n'
     '  sqlch info <id>\n'
     '  sqlch add <number|name>          (from the last search)\n'
     '  sqlch edit <id>\n'
@@ -237,6 +238,9 @@ def dispatch_command(cmd: str, args: list[str]) -> None:
     if cmd == 'list':
         list_cmd()
         return
+    if cmd == 'presets':
+        presets_cmd()
+        return
     if cmd == 'info':
         info_cmd(args)
         return
@@ -303,12 +307,30 @@ def list_cmd() -> None:
         print(f"{st['id']:20} {st['name']}")
 
 
+def presets_cmd() -> None:
+    states = curation.states()
+    stations = [(st, states[st['id']]) for st in library.list_stations() if st['id'] in states]
+    presets = [(st, s) for st, s in stations if s['status'] == 'preset']
+    waiting = [(st, s) for st, s in stations if s['status'] == 'candidate']
+    if not presets:
+        print('No presets yet.')
+    for st, s in sorted(presets, key=lambda p: -(p[1]['score'] or 0)):
+        print(f"{st['id']:20} {st['name']}  ({s['score'] or 0:.0%} new to you)")
+    if waiting:
+        print('\nOn probation:')
+        for st, s in waiting:
+            print(f"{st['id']:20} {st['name']}  ({curation.days_left(s)} days left)")
+
+
 def info_cmd(args: list[str]) -> None:
     if not args:
         _usage('sqlch info <station-id>')
     st = library.find_station(args[0])
     if not st:
         _fail('station not found')
+    if curation.states().get(st['id']):
+        with curation_db.session() as conn:
+            st['curation'] = curation.report(conn, st['id'])
     print(json.dumps(st, indent=2))
 
 
@@ -331,10 +353,16 @@ def add_cmd(args: list[str]) -> None:
             _fail(f'{query!r} matches more than one result:{names}')
         chosen = matches[0]
     try:
-        st = library.add_station(name=chosen.get('name') or 'Unknown', url=chosen.get('url'))
+        st = library.add_station(name=chosen.get('name') or 'Unknown', url=chosen.get('url'),
+                                 tags=discover.split_tags(chosen.get('tags')))
     except ValueError as e:
         _fail(e)
     print(f"Added: {st['name']}")
+    reason = curation.admit(st['id'], st['url'], st['tags'], chosen.get('bitrate'))
+    if reason:
+        print(f'No probation: {reason}.')
+    else:
+        print(f'On probation for {curation.PROBATION_DAYS} days.')
 
 
 def edit_cmd(args: list[str]) -> None:

@@ -6,7 +6,7 @@ import time
 
 from gi.repository import Gtk, Gdk, GLib
 
-from sqlch.core import icyprobe
+from sqlch.core import curation, icyprobe
 from .. import library, daemon, metadata
 from . import dnd
 from .banner import RibbonBanner, PennantTag
@@ -139,6 +139,8 @@ class StationListPanel(Gtk.Box):
                 sorted(groups[g_name], key=lambda x: parse_freq(x.get("frequency"))),
             )
 
+        self._refresh_badges()
+
         # carry already-probed titles over to the new rows
         for s_id, entries in self._rows_map.items():
             text = self._probe_titles.get(s_id, "")
@@ -202,6 +204,9 @@ class StationListPanel(Gtk.Box):
         body.append(name_lbl)
         body.append(live_lbl)
 
+        badge_lbl = Gtk.Label(visible=False, valign=Gtk.Align.CENTER)
+        badge_lbl.add_css_class("station-live")
+
         mini_eq = EqStrip(n_beads=3, width=18, height=11)
         mini_eq.set_valign(Gtk.Align.CENTER)
         mini_eq.set_visible(False)
@@ -212,6 +217,7 @@ class StationListPanel(Gtk.Box):
         row.append(btn_star)
         row.append(freq_lbl)
         row.append(body)
+        row.append(badge_lbl)
         row.append(mini_eq)
         row.append(tag_pennant)
 
@@ -224,8 +230,19 @@ class StationListPanel(Gtk.Box):
 
         dnd.attach_drag(row, {"kind": "station", "payload": dnd.station_payload(s)})
         row._station = s
+        row._badge = badge_lbl
         row.set_tooltip_text(station_tooltip(s))
         return row, live_lbl, mini_eq
+
+    def _refresh_badges(self):
+        """Mark the presets and the stations on probation."""
+        states = curation.states()
+        for s_id, entries in self._rows_map.items():
+            mark, tip = curation.badge(states.get(s_id)) or ("", None)
+            for row, _live_lbl, _mini_eq in entries:
+                row._badge.set_text(mark)
+                row._badge.set_tooltip_text(tip)
+                row._badge.set_visible(bool(mark))
 
     def on_toggle_favorite(self, station_id: str, currently_favorite: bool):
         library.set_favorite(station_id, not currently_favorite)
@@ -337,6 +354,7 @@ class StationListPanel(Gtk.Box):
 
     def on_shown(self):
         """Probe again if the last sweep is stale."""
+        self._refresh_badges()
         if time.monotonic() - self._last_probe > PROBE_STALE_SECS:
             self._probe_all()
 

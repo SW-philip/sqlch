@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlch.core import enrich, handoff, library, notify
+from sqlch.core import curation, enrich, handoff, library, notify
 from sqlch.core.paths import runtime_dir
 from sqlch.core.tracks import split_title
 from sqlch.core.urlcheck import is_stream_url, require_stream_url
@@ -172,7 +172,7 @@ def displayed_title() -> str | None:
     return title_at(ts["pos"]) if ts else None
 
 
-def _watch_metadata(station_name: str) -> None:
+def _watch_metadata(station_name: str, station_id: str | None = None) -> None:
     _metadata_stop.clear()
     last_seen: str | None = None
     _mpv_ipc({"command": ["observe_property", 1, "metadata"]})
@@ -197,6 +197,11 @@ def _watch_metadata(station_name: str) -> None:
                     recorder.on_track_change(artist, track)
                 except Exception:
                     pass
+                if station_id:
+                    try:
+                        curation.record_heard(station_id, icy)
+                    except Exception:
+                        pass
         time.sleep(0.5)
 
 
@@ -371,7 +376,7 @@ def play_station(station: dict[str, Any]) -> None:
     if _wait_for_ipc():
         _metadata_thread = threading.Thread(
             target=_watch_metadata,
-            args=(station.get("name", "Station"),),
+            args=(station.get("name", "Station"), sid),
             daemon=True,
         )
         _metadata_thread.start()

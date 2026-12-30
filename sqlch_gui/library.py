@@ -91,21 +91,24 @@ def get_station_list() -> list[dict]:
     return stations
 
 
+def station_id(name: str, url: str) -> str:
+    slug = re.sub(r"[^a-z0-9_-]", "", name.lower().replace(" ", "_"))
+    return slug or "station_" + str(abs(hash(url)) % 10000)
+
+
 def add_url(name: str, url: str) -> str | None:
     """Add a station. Returns an error message, or None when it worked."""
     if not name or not url:
         return "Name and URL are required"
-    station_id = re.sub(r"[^a-z0-9_-]", "", name.lower().replace(" ", "_"))
-    if not station_id:
-        station_id = "station_" + str(abs(hash(url)) % 10000)
+    sid = station_id(name, url)
 
     lib = _load_library()
-    if any(s["id"] == station_id for s in lib["stations"]):
+    if any(s["id"] == sid for s in lib["stations"]):
         return f"Station '{name}' already exists"
 
-    freq = _assign_frequency(station_id)
+    freq = _assign_frequency(sid)
     new_station = {
-        "id": station_id,
+        "id": sid,
         "name": name,
         "url": url,
         "frequency": freq,

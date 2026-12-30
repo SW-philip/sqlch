@@ -48,6 +48,13 @@ def search(query: str, limit: int = 10) -> list[dict]:
     return results
 
 
+def split_tags(tags) -> list[str]:
+    """RadioBrowser's comma-separated tags as a list."""
+    if isinstance(tags, str):
+        tags = tags.split(",")
+    return [t.strip() for t in tags or [] if t.strip()]
+
+
 def save_last_search(results: list[dict]) -> None:
     path = _last_search_path()
     path.write_text(json.dumps(results, indent=2))

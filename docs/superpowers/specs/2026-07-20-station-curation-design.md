@@ -1,7 +1,24 @@
 # Station Curation ("algo-killer" presets) — Design
 
 **Date:** 2026-07-20
-**Status:** Approved
+**Status:** Built 2026-12-30, with the changes below
+
+## Changes when built (2026-12-30)
+
+- **The gate measures time of day, not day-to-day overlap.** Run on two weeks
+  of real playlists, artist overlap between consecutive days was 0.04 for KEXP
+  and 0.10 for WXPN, so the planned 0.2 floor rejected both, while a plain
+  shuffle of 500 artists scored 0.33 and passed. What separates them is
+  whether an artist heard again on another day comes back at the same time of
+  day (within 2 h), against chance: KEXP 1.46, WXPN 1.48, the automated XPN2
+  0.90, any of them shuffled 0.90-1.06. The floor is 1.2.
+- **Too little data is not a failure.** Under 5 days of 20 tracks, or under 30
+  recurring artists, earns the second probation instead of a rejection.
+- **A candidate's own plays don't count as heard**, or listening to a station
+  on probation would sink its score.
+- **The listening history starts from the enrichment cache.**
+- **A station that fails admission is still added**, just without probation.
+- Not built: the tracklist-flip engagement signal.
 
 ## Summary
 
