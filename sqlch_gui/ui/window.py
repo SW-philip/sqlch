@@ -21,7 +21,7 @@ from .playlist_pane import PlaylistPane
 from .visualizer import VisualizerPane
 from .pane_manager import PaneManager
 from .source_pane import SourcePane
-from sqlch.sources import REGISTRY as SOURCES, safe_available
+from sqlch.sources import REGISTRY as SOURCES, hidden, safe_available
 
 
 class SqlchPopupWindow(Gtk.ApplicationWindow):
@@ -103,13 +103,17 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
         GLib.idle_add(self.panes.show_saved)
 
     def _set_nav_sources(self):
+        off = hidden()
         self.now_playing.nav_column.set_sources([
             {"name": n, "label": s.LABEL, "available": safe_available(s), "hint": s.HINT}
-            for n, s in SOURCES.items()]
+            for n, s in SOURCES.items() if n not in off]
             + [{"name": "accounts", "label": "Accounts", "available": True, "hint": ""}])
 
     def accounts_changed(self):
         self._set_nav_sources()
+        for name in hidden() & set(SOURCES):
+            if self.panes.state[name]["open"]:
+                self.panes.hide(name)
         for name in SOURCES:
             panel = self.panes.panel(name)
             if panel is not None:

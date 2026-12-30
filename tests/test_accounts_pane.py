@@ -4,6 +4,7 @@ from unittest import mock
 import gi
 gi.require_version("Gtk", "4.0")
 
+from sqlch import sources
 from sqlch.core import accounts, spotify_auth
 from sqlch_gui.ui import accounts_pane as ap
 
@@ -48,6 +49,24 @@ class AccountsPaneTests(unittest.TestCase):
         self.assertIn("Can't reach", self.pane.status["jellyfin"].get_text())
         self.assertEqual(self.pane.entries["jellyfin"]["token"].get_text(), "tok")
         self.changed.assert_not_called()
+
+    def test_unticking_a_source_hides_it_and_its_keys(self):
+        self.addCleanup(lambda: sources._hidden_path().unlink(missing_ok=True))
+        self.pane.switches["jellyfin"].set_active(False)
+        self.assertEqual(sources.hidden(), {"jellyfin"})
+        self.assertFalse(self.pane._sections["jellyfin"][0].get_visible())
+        self.changed.assert_called_once()
+        self.pane.switches["jellyfin"].set_active(True)
+        self.assertEqual(sources.hidden(), set())
+        self.assertTrue(self.pane._sections["jellyfin"][0].get_visible())
+
+    def test_an_install_without_a_source_never_mentions_it(self):
+        only = {"local": sources.REGISTRY["local"], "podcasts": sources.REGISTRY["podcasts"]}
+        with mock.patch.object(ap, "REGISTRY", only):
+            pane = ap.AccountsPane(run_async=sync)
+            pane.on_shown()
+        self.assertEqual(set(pane.switches), {"local", "podcasts"})
+        self.assertEqual(set(pane.entries), {"podcastindex"})
 
     def test_stored_secret_is_not_shown(self):
         accounts.save("jellyfin", {"server": "https://tv", "token": "tok"})

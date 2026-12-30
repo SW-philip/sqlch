@@ -65,6 +65,28 @@ class TestRegistry(unittest.TestCase):
         with mock.patch("importlib.import_module", side_effect=[a, b]):
             self.assertEqual(sources._load(("x", "y")), {"dup": a})
 
+    def test_offered_is_everything_unless_the_install_says(self):
+        with mock.patch.dict("os.environ"):
+            sources.os.environ.pop("SQLCH_SOURCES", None)
+            self.assertEqual(sources._offered(), sources._MODULES)
+
+    def test_offered_keeps_menu_order_and_drops_unknown_names(self):
+        with mock.patch.dict("os.environ", SQLCH_SOURCES="podcasts, local,nope"), \
+                self.assertLogs("sqlch.sources", "WARNING"):
+            self.assertEqual(sources._offered(), ("local", "podcasts"))
+
+    def test_hidden_round_trip(self):
+        self.addCleanup(lambda: sources._hidden_path().unlink(missing_ok=True))
+        sources.set_hidden("video", True)
+        sources.set_hidden("local", True)
+        sources.set_hidden("video", False)
+        self.assertEqual(sources.hidden(), {"local"})
+
+    def test_a_broken_hidden_file_hides_nothing(self):
+        self.addCleanup(lambda: sources._hidden_path().unlink(missing_ok=True))
+        sources._hidden_path().write_text("{nope")
+        self.assertEqual(sources.hidden(), set())
+
     def test_source_config(self):
         cfg = {"sources": {"local": {"library_root": "/m"}}}
         with mock.patch("sqlch.core.config.load", return_value=cfg):

@@ -14,6 +14,7 @@ let
     export GI_TYPELIB_PATH="${pkgs.gtk4}/lib/girepository-1.0:${pkgs.gdk-pixbuf}/lib/girepository-1.0:${pkgs.pango.out}/lib/girepository-1.0:${pkgs.graphene}/lib/girepository-1.0:${pkgs.harfbuzz}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0"
     export LD_LIBRARY_PATH="${pkgs.graphene}/lib"
     export SQLCH_GUI_PALETTE="${cfg.palettePath}"
+    ${lib.optionalString (cfg.sources != null) ''export SQLCH_SOURCES="${lib.concatStringsSep "," cfg.sources}"''}
     export SQLCH_PW_RECORD="${pkgs.pipewire}/bin/pw-record"
     ${lib.optionalString (cfg.bridgeUrl != null) ''export SQLCH_BRIDGE_URL="${cfg.bridgeUrl}"''}
     export PYTHONPATH="${../.}:$PYTHONPATH"
@@ -44,6 +45,17 @@ in {
       type    = lib.types.str;
       default = "${config.home.homeDirectory}/.config/waybar/palette.sh";
       description = "Path to palette.sh for theming.";
+    };
+    sources = lib.mkOption {
+      type    = lib.types.nullOr (lib.types.listOf (lib.types.enum
+        [ "local" "video" "jellyfin" "youtube" "spotify" "podcasts" ]));
+      default = null;
+      example = [ "local" "youtube" "podcasts" ];
+      description = ''
+        The media sources this install offers; the rest appear nowhere in the
+        app. null offers all of them. Either way the Accounts pane can hide
+        the ones that are left.
+      '';
     };
     bridgeUrl = lib.mkOption {
       type    = lib.types.nullOr lib.types.str;

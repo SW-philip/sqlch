@@ -1,5 +1,5 @@
-"""Accounts pane: sign in to every service that needs it, with each field
-explained. Keys are checked against the service before they are saved."""
+"""Accounts pane: pick which sources the menu lists, and sign in to every
+service that needs it, with each field explained. Keys are checked against the service before they are saved."""
 
 import json
 from urllib.request import urlopen
@@ -10,7 +10,8 @@ from gi.repository import Gio, GLib, Gtk
 
 from sqlch.core import accounts, spotify_auth
 from sqlch.core.handoff import Librespot
-from sqlch.sources import _podcast_dirs, jellyfin, source_config, spotify
+from sqlch.sources import (REGISTRY, _podcast_dirs, hidden, jellyfin, set_hidden,
+                           source_config, spotify)
 
 from .source_pane import thread_run
 
@@ -32,6 +33,11 @@ SERVICES = (
      "link": ("Get keys", "https://api.podcastindex.org"),
      "fields": (("key", "API key", False), ("secret", "API secret", True))},
 )
+
+
+def source_of(service: str) -> str:
+    """The source a service's keys are for."""
+    return "podcasts" if service == "podcastindex" else service
 
 
 def in_use(service: str) -> str:
@@ -97,22 +103,45 @@ class AccountsPane(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         for side in ("start", "end", "top", "bottom"):
             getattr(self, f"set_margin_{side}")(8)
+        self.services = [s for s in SERVICES if source_of(s["id"]) in REGISTRY]
+        self.switches: dict[str, Gtk.CheckButton] = {}
         self._changed = on_changed
         self._run = run_async
         self._open = opener
         self.status: dict[str, Gtk.Label] = {}
         self.entries: dict[str, dict[str, Gtk.Editable]] = {}
         self.forget: dict[str, Gtk.Button] = {}
+        self._sections: dict[str, list[Gtk.Box]] = {}
+        self.append(self._source_list())
         self.append(_label("Keys you enter here stay on this computer, in a file only "
                            "your user can read, and are kept after a restart.", "acct-help"))
-        for svc in SERVICES:
-            self.append(self._service(svc))
+        for svc in self.services:
+            boxes = [self._service(svc)]
             if svc["id"] == "spotify":
-                self.append(self._spotify_login())
-                self.append(self._spotify_player())
+                boxes += [self._spotify_login(), self._spotify_player()]
+            for box in boxes:
+                self.append(box)
+            self._sections[source_of(svc["id"])] = boxes
         self.refresh()
 
     # ---- building ----
+
+    def _source_list(self) -> Gtk.Box:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        box.append(_label("SOURCES", "dock-title"))
+        box.append(_label("Which sources the SOURCES menu lists.", "acct-help"))
+        off = hidden()
+        for name, src in REGISTRY.items():
+            check = Gtk.CheckButton(label=src.LABEL, active=name not in off)
+            check.connect("toggled", lambda b, n=name: self._show_source(n, b.get_active()))
+            box.append(check)
+            self.switches[name] = check
+        return box
+
+    def _show_source(self, name: str, show: bool):
+        set_hidden(name, not show)
+        self.refresh()
+        self._changed()
 
     def _section(self, sid: str, title: str, help: str) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
@@ -172,7 +201,11 @@ class AccountsPane(Gtk.Box):
         self.check_player()
 
     def refresh(self):
-        for svc in SERVICES:
+        off = hidden()
+        for name, boxes in self._sections.items():
+            for box in boxes:
+                box.set_visible(name not in off)
+        for svc in self.services:
             sid = svc["id"]
             state = in_use(sid)
             self.status[sid].set_text(STATUS[state])
@@ -182,6 +215,8 @@ class AccountsPane(Gtk.Box):
                 # a stored secret is never read back onto the screen
                 if not secret and stored and not self.entries[sid][name].get_text():
                     self.entries[sid][name].set_text(val)
+        if "spotify" not in REGISTRY:
+            return
         signed_in = spotify_auth.logged_in()
         self.status["login"].set_text("Signed in" if signed_in else "Not signed in")
         self.btn_login.set_label("Sign in again" if signed_in else "Sign in")
@@ -247,6 +282,8 @@ class AccountsPane(Gtk.Box):
         self._announce("login", "Signed out")
 
     def check_player(self):
+        if "player" not in self.status:
+            return
         def done(result, err):
             self.status["player"].set_text(err or result)
             return False

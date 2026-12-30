@@ -56,6 +56,14 @@ the GUI (Sources > Accounts; kept in `~/.local/share/sqlch/accounts.json`, mode
 0600) or read from files (by default under `/run/secrets`). They are never
 stored in the config.
 
+The Accounts pane also picks which sources the menu lists. To leave some out of
+an install altogether, name the ones to keep in the home-manager option
+`sqlch.gui.sources` (or `SQLCH_SOURCES`):
+
+```nix
+sqlch.gui.sources = [ "local" "youtube" "podcasts" ];
+```
+
 ---
 
 ## What sqlch is not
@@ -126,7 +134,7 @@ sqlch_gui/      # GTK4 app, same daemon
     ├── station_list.py   # Library panel: favorites, search, station rows
     ├── radio_pane.py     # Radio pane with Library and Discover pills
     ├── source_pane.py    # The pane for any registered source
-    ├── accounts_pane.py  # Sign-in and keys for each service
+    ├── accounts_pane.py  # Which sources show, sign-in and keys for each
     ├── visualizer.py     # Spectrum, waveform and scope; math in spectrum.py
     ├── playlist_pane.py  # Queue pane: RADIO/MEDIA toggle, drag in and reorder
     ├── pane_manager.py   # Opens and closes the per-pane windows
@@ -401,6 +409,7 @@ MusicBrainz enrichment requires no credentials.
 | `SQLCH_PLAYERCTL` | `playerctl` on `PATH` | Path to playerctl |
 | `SQLCH_PW_RECORD` | `pw-record` | Path to pw-record, for the visualizer |
 | `SQLCH_BRIDGE_URL` | *(unset)* | sqlch-http-bridge address; set, an idle GUI shows other hosts' playback |
+| `SQLCH_SOURCES` | *(all)* | Comma-separated media sources to offer; the rest are left out |
 | `SQLCH_LIBRESPOT_URL` | `http://localhost:3678` | go-librespot API address |
 | `SQLCH_GUI_PALETTE` | `~/.config/waybar/palette.sh` | Path to the GUI's theme palette script |
 | `SPOTIFY_CLIENT_ID` | *(unset)* | Spotify API client ID |
