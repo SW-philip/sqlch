@@ -238,6 +238,9 @@ def _kill_existing() -> None:
 # One hour of 320 kbps is ~144 MB; forward and back together never exceed an hour.
 TIMESHIFT_SECS = 3600
 TIMESHIFT_BYTES = 160 * 1024 * 1024
+# dB for audio without ReplayGain tags, radio included. Tagged loud masters get
+# about this much taken off, so without it everything else would be far louder.
+UNTAGGED_GAIN = -10
 LIVE_MARGIN = 1.0  # seeking exactly to the edge stalls on a live stream
 LOAD_GRACE = 3.0  # an idle mpv this long after starting an item means it failed to load
 HANDOFF_END_MARGIN = 1.0  # an external player this close to the end counts as finished
@@ -269,7 +272,8 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
         args += ["--wayland-app-id=sqlch-video", "--hwdec=auto-safe"]
     else:
         # prefetch opens the item enqueue() appended before the current one ends
-        args += ["--no-video", "--prefetch-playlist=yes", "--replaygain=album"]
+        args += ["--no-video", "--prefetch-playlist=yes", "--replaygain=album",
+                 f"--replaygain-fallback={UNTAGGED_GAIN}"]
     if preview:
         args.append("--volume=60")
     if start:

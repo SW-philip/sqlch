@@ -31,7 +31,7 @@ in as a *source*.
 - A **GTK4 app** (`sqlch-gui`) — a Now Playing window plus one window per pane, themed live from a palette file
 - **Radio timeshift** — a rolling one-hour seekable buffer on live streams
 - A **queue** — drag stations and tracks from any source into the Playlist pane (or use *Add to queue* / *Play next* in a row's menu); finished items advance to the next entry or the next item in the list you started from, and a RADIO / MEDIA toggle decides what next/prev and your media keys walk
-- **Gapless playback** — the next local, Jellyfin, or podcast track is handed to mpv before the current one ends; ReplayGain tags are honoured (album gain, else track)
+- **Gapless playback** — the next local, Jellyfin, or podcast track is handed to mpv before the current one ends; ReplayGain tags are honoured (album gain, else track), and untagged audio and radio are turned down 10 dB to match
 - **Stream recording** — bit-perfect capture of the raw stream via mpv, remuxed losslessly (no re-encode) into a tagged file per station
 - **Favorites, follows, and watch progress** — star anything, follow podcasts and YouTube channels (new uploads arrive as in-app toasts), and resume videos where you left off
 - An **MPRIS2 player** — integrates with desktop environments via D-Bus (playerctl, waybar, etc.)

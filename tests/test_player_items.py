@@ -22,6 +22,10 @@ class TestMpvArgs(unittest.TestCase):
         self.assertNotIn("--wayland-app-id=sqlch-video", a)
         self.assertEqual(a[-1], "URL")
 
+    def test_untagged_audio_is_turned_down_but_video_is_not(self):
+        self.assertIn("--replaygain-fallback=-10", self._args())
+        self.assertFalse([x for x in self._args(video=True) if "replaygain" in x])
+
     def test_start_offset_only_when_given(self):
         self.assertIn("--start=300.5", self._args(start=300.5))
         self.assertFalse([x for x in self._args() if x.startswith("--start")])
