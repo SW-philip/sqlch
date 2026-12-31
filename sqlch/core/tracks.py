@@ -39,6 +39,31 @@ def parse_icy(title: str) -> tuple[str | None, str | None]:
     return split_title(title)
 
 
+def _is_brand(word: str) -> bool:
+    return word in ("radio", "fm") or (word.endswith("fm") and len(word) > 2)
+
+
+def is_station_ident(artist: str | None, title: str | None, station: str | None) -> bool:
+    """Whether a stream title is the station naming itself (or an ad marker)
+    and not a track: "SomaFM Begathon - Promo 35" on SomaFM PopTron.
+
+    The artist has to be the station's whole name, or open with the same
+    words as it, one of them a broadcaster's ("SomaFM", "Big R Radio"). A
+    shared name alone isn't enough: The Cure Radio does play The Cure."""
+    who = artist or title or ""
+    if who.lower().startswith("adwtag"):
+        return True
+    a, b = (re.findall(r"\w+", s.lower()) for s in (who, station or ""))
+    if a and a == b:
+        return True
+    shared = []
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        shared.append(x)
+    return any(map(_is_brand, shared)) and bool(set(shared) - {"radio", "fm", "the"})
+
+
 def _norm(s: str) -> str:
     return " ".join(s.lower().split())
 

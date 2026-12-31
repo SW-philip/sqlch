@@ -11,6 +11,7 @@ from pathlib import Path
 from gi.repository import Gtk, GLib, GdkPixbuf, GObject, Pango
 
 from sqlch.core import progress
+from sqlch.core.tracks import is_station_ident
 from .. import XDG_CACHE, daemon, fleet, metadata
 from .controls import VolumeRamp, RecordBubble, NavColumn, SeekBar, TimelineBar
 from .header import Header
@@ -322,16 +323,27 @@ class NowPlayingPanel(Gtk.Box):
     def get_current_track(self) -> tuple[str | None, str | None]:
         return self._cur_artist, self._cur_title
 
+    def _retire_current(self):
+        """Move the current track to the previous ones. Half-filled metadata
+        (title only) isn't a track worth remembering."""
+        if self._cur_artist and self._cur_title:
+            self._history.appendleft((self._cur_artist, self._cur_title, time.time()))
+
     def _update_station_line(self):
-        freq_txt = f"{self._cur_frequency:.1f} FM · " if self._cur_frequency else ""
         genre = metadata.get_icy_genre()
         if not genre and self._cur_artist and self._cur_title:
             meta = metadata.get_enriched_meta(self._cur_artist, self._cur_title)
             if meta and meta.get("genres"):
                 genre = meta["genres"][0]
-        suffix = f" · {html.escape(genre)}" if genre else ""
-        name = html.escape(self._live_station_name or "Unknown Station")
-        self.header.set_station(f"<b>STATION</b>  {freq_txt}{name}{suffix}")
+        # With no track showing, the station's name is already the headline.
+        named_above = self._cur_station_id and not (self._cur_artist or self._cur_title)
+        parts = [
+            f"{self._cur_frequency:.1f} FM" if self._cur_frequency else None,
+            None if named_above else self._live_station_name or "Unknown Station",
+            genre,
+        ]
+        line = html.escape(" · ".join(p for p in parts if p))
+        self.header.set_station(f"<b>STATION</b>  {line}")
 
     def _render_previous(self):
         self._prune_history()
@@ -385,11 +397,16 @@ class NowPlayingPanel(Gtk.Box):
         artist = raw_artist.strip() if raw_artist else ""
         title = raw_title.strip() if raw_title else ""
 
-        if not artist and not title:
+        if not (artist or title) or is_station_ident(artist, title, item.get("name")):
+            # Nothing sent yet, or the station naming itself between tracks.
             self.clear_cover()
             self.lbl_live_tag.set_visible(True)
-            self.header.set_track("<i>Live Stream</i>")
-            self._cur_artist, self._cur_title = None, None
+            self.lbl_watched_tag.set_visible(False)
+            self.header.set_track(f"<b>{html.escape(station_name)}</b>")
+            if self._cur_artist or self._cur_title:
+                self._retire_current()
+                self._cur_artist, self._cur_title = None, None
+                self._save_history()
         else:
             self.lbl_live_tag.set_visible(False)
             self.lbl_watched_tag.set_visible(False)
@@ -400,10 +417,9 @@ class NowPlayingPanel(Gtk.Box):
             )
 
             if artist != self._cur_artist or title != self._cur_title:
-                # Half-filled metadata (title only, e.g. a raw stream id) is
-                # pre-tag junk from the player, not a track worth remembering.
-                if self._cur_artist and self._cur_title:
-                    self._history.appendleft((self._cur_artist, self._cur_title, time.time()))
+                self._retire_current()
+                if self._history and self._history[0][:2] == (artist, title):
+                    self._history.popleft()  # back after an ident, still playing
                 self._cur_artist = artist
                 self._cur_title = title
                 self._save_history()
