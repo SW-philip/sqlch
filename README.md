@@ -18,8 +18,13 @@ in as a *source*.
 
 ## Screenshots
 
-![SQLCH Textual TUI](assets/sqlch-tui.png)
-![SQLCH GTK4 GUI](assets/sqlch-gui.png)
+**sqlch-gui**: the player with the Radio, Podcasts, Visualizer, and Playlist windows open.
+
+![sqlch-gui: the player next to its Radio, Podcasts, Visualizer and Playlist windows](assets/sqlch-gui.png)
+
+**sqlch tui**: searching RadioBrowser while a station plays.
+
+![The sqlch TUI: transport and library on the left, RadioBrowser search results on the right](assets/sqlch-tui.png)
 
 ---
 
@@ -33,6 +38,7 @@ in as a *source*.
 - A **queue** — drag stations and tracks from any source into the Playlist pane (or use *Add to queue* / *Play next* in a row's menu); finished items advance to the next entry or the next item in the list you started from, and a RADIO / MEDIA toggle decides what next/prev and your media keys walk
 - **Gapless playback** — the next local, Jellyfin, or podcast track is handed to mpv before the current one ends; ReplayGain tags are honoured (album gain, else track), and untagged audio and radio are turned down 10 dB to match
 - **Station curation** — a station added from a search is sampled for two weeks; if somebody clearly programs it and it plays things you haven't heard, it becomes a preset
+- A **visualizer** — bars, waveform, radial, and scope modes in their own window, with maximize and fullscreen
 - **Stream recording** — bit-perfect capture of the raw stream via mpv, remuxed losslessly (no re-encode) into a tagged file per station
 - **Favorites, follows, and watch progress** — star anything, follow podcasts and YouTube channels (new uploads arrive as in-app toasts), and resume videos where you left off
 - An **MPRIS2 player** — integrates with desktop environments via D-Bus (playerctl, waybar, etc.)
@@ -334,16 +340,17 @@ sqlch-gui           # launch
 sqlch-gui-toggle    # launch if not running, otherwise kill (for a keybind)
 ```
 
-`sqlch-gui` is a small player window. The Now Playing card — cover art, station/track info,
-codec/bitrate/buffer pills, play/stop, volume, the record button, and a
-progress or timeshift bar — is always visible. Radio (Library with a
-pinned Favorites section, plus Discover) and every configured source open
-as separate windows. It drives the same daemon as the CLI, so playback
-started from the CLI shows up in the GUI and vice versa. Station rows in the Library panel periodically probe their ICY
-StreamTitle in the background, so a row can show what's currently
-playing before you switch to it.
+`sqlch-gui` is a small player window: cover art, station and track info,
+previous tracks, codec/bitrate/buffer pills, record, stop, pause, volume, and
+a progress or timeshift bar. Double-click the nameplate to collapse it. The
+tabs open everything else as separate windows: Radio (Library with a pinned
+Favorites section, plus Discover), Playlist, the visualizer, and each source.
+It drives the same daemon as the CLI, so playback started from the CLI shows
+up in the GUI and vice versa. Station rows in the Library panel periodically
+probe their ICY StreamTitle in the background, so a row can show what's
+currently playing before you switch to it.
 
-Styling is generated at launch by reading `export NAME="value"` lines
+Styling is generated at launch, and again whenever the file changes, by reading `export NAME="value"` lines
 out of a `palette.sh` shell script — see `sqlch_gui/palette.py`'s
 `_DEFAULTS` for the full key list and fallback values — rather than
 hardcoded colors, so the app can be re-skinned by pointing
