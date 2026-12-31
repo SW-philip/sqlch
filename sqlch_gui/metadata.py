@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import subprocess
 import threading
 import urllib.request
 from pathlib import Path
@@ -53,32 +52,12 @@ def run_enrich(artist: str, title: str):
         pass
 
 
-def _mpv_track() -> tuple[str | None, str | None]:
+def get_icy_track() -> tuple[str | None, str | None]:
+    """The stream's own title. Not mpv's media-title or MPRIS title: those
+    fall back to the url's filename until the station sends one."""
     d = mpv_get_property("metadata") or {}
     icy = d.get("icy-title") or d.get("title")
     return parse_icy(icy) if icy else (None, None)
-
-
-def _playerctl_track() -> tuple[str | None, str | None]:
-    try:
-        r = subprocess.run(
-            ["playerctl", "-p", "mpv", "metadata", "--format", "{{title}}"],
-            capture_output=True,
-            text=True,
-            timeout=0.5,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return parse_icy(r.stdout.strip())
-    except Exception:
-        pass
-    return None, None
-
-
-def get_icy_track() -> tuple[str | None, str | None]:
-    a, t = _mpv_track()
-    if a or t:
-        return a, t
-    return _playerctl_track()
 
 
 def get_icy_genre() -> str | None:
