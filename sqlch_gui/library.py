@@ -5,7 +5,9 @@ import functools
 import json
 import random
 import re
+import time
 
+from sqlch.core.library import bury
 from sqlch.core.paths import locked, write_private
 from . import FREQ_CACHE_JSON, LIBRARY_JSON
 
@@ -126,8 +128,10 @@ def add_url(name: str, url: str) -> str | None:
         "url": url,
         "frequency": freq,
         "group": "Unsorted",
+        "added_at": int(time.time()),
     }
     lib["stations"].append(new_station)
+    lib.get("removed", {}).pop(sid, None)
     _save_library(lib)
     return None
 
@@ -139,6 +143,7 @@ def update(station_id: str, name: str, url: str) -> bool:
         if s["id"] == station_id:
             s["name"] = name
             s["url"] = url
+            s["updated_at"] = int(time.time())  # sqlch-sync: the newest edit wins
             _save_library(lib)
             return True
     return False
@@ -147,12 +152,11 @@ def update(station_id: str, name: str, url: str) -> bool:
 @_locked
 def remove(station_id: str) -> bool:
     lib = _load_library()
-    orig_len = len(lib["stations"])
-    lib["stations"] = [s for s in lib["stations"] if s["id"] != station_id]
-    if len(lib["stations"]) != orig_len:
-        _save_library(lib)
-        return True
-    return False
+    if not any(s["id"] == station_id for s in lib["stations"]):
+        return False
+    bury(lib, station_id)
+    _save_library(lib)
+    return True
 
 
 @_locked
@@ -161,6 +165,7 @@ def set_frequency(station_id: str, new_freq: float) -> bool:
     for s in lib["stations"]:
         if s["id"] == station_id:
             s["frequency"] = round(float(new_freq), 1)
+            s["updated_at"] = int(time.time())  # sqlch-sync: the newest edit wins
             _save_library(lib)
             cache = _load_freq_cache()
             cache[station_id] = s["frequency"]
@@ -175,6 +180,7 @@ def set_group(station_id: str, group: str) -> bool:
     for s in lib["stations"]:
         if s["id"] == station_id:
             s["group"] = group.strip() if group.strip() else "Unsorted"
+            s["updated_at"] = int(time.time())  # sqlch-sync: the newest edit wins
             _save_library(lib)
             return True
     return False
@@ -186,6 +192,7 @@ def set_favorite(station_id: str, is_favorite: bool) -> bool:
     for s in lib["stations"]:
         if s["id"] == station_id:
             s["favorite"] = bool(is_favorite)
+            s["updated_at"] = int(time.time())  # sqlch-sync: the newest edit wins
             _save_library(lib)
             return True
     return False

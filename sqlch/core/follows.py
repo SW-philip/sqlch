@@ -62,18 +62,43 @@ def _write(name: str, rows: list) -> None:
     write_private(_path(name), json.dumps(rows, indent=2))
 
 
-# ---- favorites ----
-
 _BOOKKEEPING = ("updated_at", "removed")  # sqlch-sync merges on these
 
+
+def _plain(r: dict) -> dict:
+    return {k: v for k, v in r.items() if k not in _BOOKKEEPING}
+
+
+def _put(name: str, key: str, row: dict) -> None:
+    """Add a row unless it is there; over the tombstone if it was removed."""
+    with _lock:
+        rows = _read_for_write(name)
+        old = [r for r in rows if isinstance(r, dict) and r.get(key) == row[key]]
+        if any(not r.get("removed") for r in old):
+            return
+        rows = [r for r in rows if r not in old]
+        rows.append({**row, "updated_at": time.time()})
+        _write(name, rows)
+
+
+def _bury(name: str, key: str, value: str) -> None:
+    with _lock:
+        rows = _read_for_write(name)
+        for r in rows:
+            if isinstance(r, dict) and r.get(key) == value and not r.get("removed"):
+                r.update(removed=True, updated_at=time.time())
+                _write(name, rows)
+                return
+
+
+# ---- favorites ----
 
 def _is_fav(r, source: str) -> bool:
     return isinstance(r, dict) and r.get("source") == source and not r.get("removed")
 
 
 def list_favorites(source: str) -> list[dict]:
-    return [{k: v for k, v in r.items() if k not in _BOOKKEEPING}
-            for r in _read(FAVORITES) if _is_fav(r, source)]
+    return [_plain(r) for r in _read(FAVORITES) if _is_fav(r, source)]
 
 
 def favorite_ids(source: str) -> set[str]:
@@ -105,7 +130,8 @@ def toggle_favorite(item: dict) -> bool:
 # ---- followed youtube channels ----
 
 def list_follows() -> list[dict]:
-    return [r for r in _read(FOLLOWS) if isinstance(r, dict) and r.get("channel_id")]
+    return [_plain(r) for r in _read(FOLLOWS) if isinstance(r, dict) and r.get("channel_id")
+            and not r.get("removed")]
 
 
 def followed_ids() -> set[str]:
@@ -113,22 +139,12 @@ def followed_ids() -> set[str]:
 
 
 def follow(channel_id: str, name: str) -> None:
-    with _lock:
-        rows = _read_for_write(FOLLOWS)
-        if any(isinstance(r, dict) and r.get("channel_id") == channel_id for r in rows):
-            return
-        rows.append({"channel_id": channel_id, "name": name,
-                     "last_video_id": None, "last_checked": None})
-        _write(FOLLOWS, rows)
+    _put(FOLLOWS, "channel_id", {"channel_id": channel_id, "name": name,
+                                 "last_video_id": None, "last_checked": None})
 
 
 def unfollow(channel_id: str) -> None:
-    with _lock:
-        rows = _read_for_write(FOLLOWS)
-        kept = [r for r in rows
-                if not (isinstance(r, dict) and r.get("channel_id") == channel_id)]
-        if len(kept) != len(rows):
-            _write(FOLLOWS, kept)
+    _bury(FOLLOWS, "channel_id", channel_id)
 
 
 def record_seen(channel_id: str, video_id: str | None, checked: float) -> None:
@@ -153,7 +169,8 @@ def _strings(v) -> list[str]:
 
 
 def list_podcasts() -> list[dict]:
-    return [r for r in _read(PODCASTS) if isinstance(r, dict) and is_http(r.get("feed_url"))]
+    return [_plain(r) for r in _read(PODCASTS) if isinstance(r, dict) and is_http(r.get("feed_url"))
+            and not r.get("removed")]
 
 
 def followed_feeds() -> set[str]:
@@ -169,18 +186,8 @@ def follow_podcast(item: dict) -> None:
            "artist": _text(item.get("artist")), "genre": _text(item.get("genre")),
            "providers": _strings(item.get("providers")),
            "image": image if is_http(image) else None}
-    with _lock:
-        rows = _read_for_write(PODCASTS)
-        if any(isinstance(r, dict) and r.get("feed_url") == feed for r in rows):
-            return
-        rows.append(row)
-        _write(PODCASTS, rows)
+    _put(PODCASTS, "feed_url", row)
 
 
 def unfollow_podcast(feed_url: str) -> None:
-    with _lock:
-        rows = _read_for_write(PODCASTS)
-        kept = [r for r in rows
-                if not (isinstance(r, dict) and r.get("feed_url") == feed_url)]
-        if len(kept) != len(rows):
-            _write(PODCASTS, kept)
+    _bury(PODCASTS, "feed_url", feed_url)

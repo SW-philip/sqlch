@@ -43,6 +43,13 @@ def _normalize_id(name: str) -> str:
     return s.strip("-")
 
 
+def bury(lib: dict, station_id: str) -> None:
+    """Take a station out, leaving a marker for sqlch-sync: without one it would
+    come back from the other host."""
+    lib["stations"] = [st for st in lib["stations"] if st["id"] != station_id]
+    lib.setdefault("removed", {})[station_id] = _now()
+
+
 def _default_library() -> dict:
     return {"version": LIBRARY_VERSION, "stations": []}
 
@@ -183,6 +190,7 @@ def add_station(
     )
 
     lib["stations"].append(st)
+    lib.get("removed", {}).pop(station_id, None)
     save(lib)
     return st
 
@@ -197,7 +205,7 @@ def update_station(station_id: str, updates: dict) -> dict:
             updates.pop("id", None)
             if updates.get("url") is not None:
                 updates["url"] = require_stream_url(updates["url"])
-            st.update(updates)
+            st.update(updates, updated_at=_now())
             lib["stations"][i] = _normalize_station(st)
             save(lib)
             return lib["stations"][i]
@@ -208,12 +216,10 @@ def update_station(station_id: str, updates: dict) -> dict:
 @_locked
 def remove_station(station_id: str) -> bool:
     lib = load()
-    before = len(lib["stations"])
-    lib["stations"] = [st for st in lib["stations"] if st["id"] != station_id]
-
-    if len(lib["stations"]) == before:
+    if not any(st["id"] == station_id for st in lib["stations"]):
         return False
 
+    bury(lib, station_id)
     save(lib)
     return True
 
