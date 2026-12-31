@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlch.core import curation, enrich, handoff, library, notify
+from sqlch.core import curation, enrich, handoff, library, loudness, notify
 from sqlch.core.paths import runtime_dir
 from sqlch.core.tracks import parse_icy
 from sqlch.core.urlcheck import is_stream_url, require_stream_url
@@ -242,7 +242,7 @@ def _kill_existing() -> None:
 # One hour of 320 kbps is ~144 MB; forward and back together never exceed an hour.
 TIMESHIFT_SECS = 3600
 TIMESHIFT_BYTES = 160 * 1024 * 1024
-# dB for audio without ReplayGain tags, radio included. Tagged loud masters get
+# dB for audio without ReplayGain tags; stations have their own (loudness.py). Tagged loud masters get
 # about this much taken off, so without it everything else would be far louder.
 UNTAGGED_GAIN = -10
 LIVE_MARGIN = 1.0  # seeking exactly to the edge stalls on a live stream
@@ -258,7 +258,7 @@ def _ytdl_path(url: str) -> str | None:
 
 def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
               timeshift: bool = False, headers: tuple = (),
-              start: float | None = None) -> list[str]:
+              start: float | None = None, gain: float = UNTAGGED_GAIN) -> list[str]:
     args: list[str] = [
         mpv_bin(),
         "--load-unsafe-playlists=no",
@@ -277,7 +277,7 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
     else:
         # prefetch opens the item enqueue() appended before the current one ends
         args += ["--no-video", "--prefetch-playlist=yes", "--replaygain=album",
-                 f"--replaygain-fallback={UNTAGGED_GAIN}"]
+                 f"--replaygain-fallback={gain:g}"]
     if preview:
         args.append("--volume=60")
     if start:
@@ -303,10 +303,10 @@ def _mpv_args(url: str, *, video: bool = False, preview: bool = False,
 
 def _spawn_mpv(url: str, *, video: bool = False, preview: bool = False,
                timeshift: bool = False, headers: tuple = (),
-               start: float | None = None) -> None:
+               start: float | None = None, gain: float = UNTAGGED_GAIN) -> None:
     mpv_socket().parent.mkdir(parents=True, exist_ok=True)
     args = _mpv_args(url, video=video, preview=preview, timeshift=timeshift,
-                     headers=headers, start=start)
+                     headers=headers, start=start, gain=gain)
 
     proc = subprocess.Popen(
         args,
@@ -367,7 +367,7 @@ def play_station(station: dict[str, Any]) -> None:
     stop(notify_user=False)
     notify.notify("sqlch", f"NOW PLAYING\n{station.get('name', 'Unknown Station')}")
     _icy_log.clear()
-    _spawn_mpv(url, timeshift=True)
+    _spawn_mpv(url, timeshift=True, gain=loudness.gain(url))
     _current = {"type": "station", "item": station}
 
     sid = station.get("id")
@@ -602,6 +602,7 @@ def _ducked_preview(me: dict, duration: int, first: bool) -> None:
                     "-autoexit",
                     "-loglevel", "quiet",
                     "-t", str(duration),
+                    "-af", f"volume={loudness.gain(me['url']):g}dB",
                     "-i", me["url"],
                 ],
                 stdin=subprocess.DEVNULL,
@@ -648,7 +649,7 @@ def preview(url: str, duration: int = 10) -> None:
 
     else:
         stop(notify_user=False)
-        _spawn_mpv(url, preview=True)
+        _spawn_mpv(url, preview=True, gain=loudness.gain(url))
         _preview = {"url": url, "over": False}
 
         _preview_timer = threading.Timer(duration, stop)

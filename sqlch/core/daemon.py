@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlch.core import awake, curation, discover, follows, library, player, playqueue, progress, transport, watcher
+from sqlch.core import awake, curation, discover, follows, library, loudness, player, playqueue, progress, transport, watcher
 from sqlch.core.paths import runtime_dir
 from sqlch.core.urlcheck import is_http, is_stream_url
 from sqlch.sources import youtube
@@ -304,6 +304,7 @@ def run_daemon():
         threading.Thread(target=mpris_daemon.main, daemon=True, name='mpris').start()
     watcher.start(youtube.fetch_feed, youtube.poll_seconds)
     curation.start(watcher.push)
+    loudness.start()
     try:
         playqueue.set_now(None)  # mpv did not survive the restart; nothing is playing
     except Exception:

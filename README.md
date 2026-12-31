@@ -20,6 +20,8 @@ left to the compositor.
 - **Recording** without re-encoding, optionally split into a file per track
 - **Queue** across all sources, gapless between local, Jellyfin and podcast
   tracks, with ReplayGain
+- **Stations at one volume**: the daemon listens to a minute of each now and
+  then and plays it with one fixed gain, without compressing anything
 - **Station curation**: a station added from a search is sampled for two to
   four weeks, and becomes a preset if it seems to be programmed by a person and
   plays things you haven't heard
