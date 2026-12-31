@@ -10,6 +10,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, Gtk, GLib, Gio
 
 from .. import daemon, fleet, metadata, palette
+from . import entrance
 from .common import load_custom_css
 from .header import next_connected
 from .now_playing import NowPlayingPanel
@@ -100,7 +101,8 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
 
     def _on_first_map(self, _w):
         self.disconnect(self._map_handler)
-        GLib.idle_add(self.panes.show_saved)
+        # Panes wait for the card: building them would make its opening stutter.
+        entrance.play(self, self.card, on_open=self.panes.show_saved)
 
     def _set_nav_sources(self):
         off = hidden()

@@ -6,6 +6,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, Gtk
 
+from . import entrance
 from .common import grip
 
 PANEL_WIDTH = 320
@@ -33,6 +34,7 @@ class PaneWindow(Gtk.Window):
 
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.card.add_css_class("popup-window")
+        self.card.add_css_class("pane")
 
         self.handle = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         self.handle.add_css_class("dock-handle")
@@ -78,6 +80,7 @@ class PaneWindow(Gtk.Window):
             self.set_panel(panel)
         self.card.append(self._body)
         self.set_child(self.card)
+        entrance.play(self, self.card)
 
         self.connect("close-request", self._on_close_request)
         if expandable:

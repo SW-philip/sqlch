@@ -87,9 +87,9 @@ class TestPlayerWindow(unittest.TestCase):
         # Called directly: a real hide/present remap races Pinnacle's window
         # rules (rules.rs "!is_initial_configure_sent" panic).
         win = self.win
-        with mock.patch.object(GLib, "idle_add") as idle_add:
+        with mock.patch.object(window.entrance, "play") as play:
             win._on_first_map(win)
-        idle_add.assert_called_once_with(win.panes.show_saved)
+        play.assert_called_once_with(win, win.card, on_open=win.panes.show_saved)
         self.assertFalse(GObject.signal_handler_is_connected(win, win._map_handler))
 
 if __name__ == "__main__":

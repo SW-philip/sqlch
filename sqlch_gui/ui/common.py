@@ -4,6 +4,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk
 from .. import palette
+from . import entrance
 from .drawing import rgb
 
 _css_provider: Gtk.CssProvider | None = None
@@ -674,7 +675,7 @@ def _build_css(colors: dict) -> str:
         font-size: {small};
         color: {rest};
     }}
-    """
+    """ + entrance.css(accent, wing)
 
 
 def load_custom_css():
