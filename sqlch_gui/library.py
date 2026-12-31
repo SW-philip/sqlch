@@ -1,10 +1,12 @@
 """The GUI's side of the station library: edits, groups, favorites and the FM
 frequency every station is given."""
 
+import functools
 import json
 import random
 import re
 
+from sqlch.core.paths import locked, write_private
 from . import FREQ_CACHE_JSON, LIBRARY_JSON
 
 _KNOWN_FREQUENCIES: dict[str, float] = {
@@ -38,7 +40,17 @@ def _load_library() -> dict:
 
 def _save_library(data: dict):
     LIBRARY_JSON.parent.mkdir(parents=True, exist_ok=True)
-    LIBRARY_JSON.write_text(json.dumps(data, indent=2))
+    write_private(LIBRARY_JSON, json.dumps(data, indent=2))
+
+
+def _locked(fn):
+    """The daemon and CLI edit library.json too (sqlch/core/library.py), under
+    this lock."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with locked(LIBRARY_JSON.parent / "library.lock"):
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _load_freq_cache() -> dict[str, float]:
@@ -96,6 +108,7 @@ def station_id(name: str, url: str) -> str:
     return slug or "station_" + str(abs(hash(url)) % 10000)
 
 
+@_locked
 def add_url(name: str, url: str) -> str | None:
     """Add a station. Returns an error message, or None when it worked."""
     if not name or not url:
@@ -119,6 +132,7 @@ def add_url(name: str, url: str) -> str | None:
     return None
 
 
+@_locked
 def update(station_id: str, name: str, url: str) -> bool:
     lib = _load_library()
     for s in lib["stations"]:
@@ -130,6 +144,7 @@ def update(station_id: str, name: str, url: str) -> bool:
     return False
 
 
+@_locked
 def remove(station_id: str) -> bool:
     lib = _load_library()
     orig_len = len(lib["stations"])
@@ -140,6 +155,7 @@ def remove(station_id: str) -> bool:
     return False
 
 
+@_locked
 def set_frequency(station_id: str, new_freq: float) -> bool:
     lib = _load_library()
     for s in lib["stations"]:
@@ -153,6 +169,7 @@ def set_frequency(station_id: str, new_freq: float) -> bool:
     return False
 
 
+@_locked
 def set_group(station_id: str, group: str) -> bool:
     lib = _load_library()
     for s in lib["stations"]:
@@ -163,6 +180,7 @@ def set_group(station_id: str, group: str) -> bool:
     return False
 
 
+@_locked
 def set_favorite(station_id: str, is_favorite: bool) -> bool:
     lib = _load_library()
     for s in lib["stations"]:
@@ -173,6 +191,7 @@ def set_favorite(station_id: str, is_favorite: bool) -> bool:
     return False
 
 
+@_locked
 def backfill_freqs():
     """Give every station that lacks one a frequency."""
     lib = _load_library()
@@ -191,6 +210,7 @@ def get_collapsed_groups() -> list[str]:
     return list(_load_library().get("collapsed_groups", []))
 
 
+@_locked
 def set_collapsed_groups(names: list[str]):
     lib = _load_library()
     lib["collapsed_groups"] = list(names)

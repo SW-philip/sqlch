@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import socket
 import threading
@@ -10,6 +11,8 @@ from sqlch.core import awake, curation, discover, follows, library, player, play
 from sqlch.core.paths import runtime_dir
 from sqlch.core.urlcheck import is_http, is_stream_url
 from sqlch.sources import youtube
+
+log = logging.getLogger(__name__)
 
 
 def control_sock() -> Path:
@@ -86,8 +89,8 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         return {'ok': True, 'msg': 'pong'}
     if cmd == 'status':
         from sqlch.core import recorder
-        cur = player.current()
-        resp = {'ok': True, 'status': player.status_string(), 'current': cur,
+        cur, now = player.current(), player.now_playing_info()
+        resp = {'ok': True, 'status': player.status_string(now), 'now': now, 'current': cur,
                 'recording': recorder.status()}
         if cur:
             resp['paused'] = player.is_paused()
@@ -290,8 +293,12 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
 
 def run_daemon():
     sock = control_sock()
-    from sqlch.core import mpris_daemon  # needs gi and pydbus, which a plain virtualenv lacks
-    threading.Thread(target=mpris_daemon.main, daemon=True, name='mpris').start()
+    try:
+        from sqlch.core import mpris_daemon
+    except ImportError as e:  # a plain virtualenv has no gi or pydbus
+        log.warning('no media controls over D-Bus: %s', e)
+    else:
+        threading.Thread(target=mpris_daemon.main, daemon=True, name='mpris').start()
     watcher.start(youtube.fetch_feed, youtube.poll_seconds)
     curation.start(watcher.push)
     try:

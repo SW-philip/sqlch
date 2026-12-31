@@ -1,3 +1,5 @@
+import os
+import threading
 import shutil
 import subprocess
 import tempfile
@@ -164,12 +166,23 @@ class FakeMpv:
         return [p[2] for p in self.props
                 if p[0] == "set_property" and p[1] == "stream-record"]
 
-    @staticmethod
-    def _parse_icy(title):
-        if " - " in title:
-            a, t = title.split(" - ", 1)
-            return a.strip() or None, t.strip() or None
-        return None, title.strip() or None
+
+class TestWaitClosed(unittest.TestCase):
+    """mpv flushes a dump when it closes it, a moment after it's told to."""
+
+    def test_waits_for_the_writer(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = Path(d) / "rec.mkv"
+            f = open(raw, "w")
+            f.write("tail")
+            threading.Timer(0.3, f.close).start()
+            recorder._wait_closed(raw, os.getpid())
+            self.assertEqual(raw.read_text(), "tail")
+
+    def test_gives_up_and_survives_a_dead_mpv(self):
+        with tempfile.NamedTemporaryFile() as f:
+            recorder._wait_closed(Path(f.name), os.getpid(), timeout=0.1)
+            recorder._wait_closed(Path(f.name), None)
 
 
 class TestSession(unittest.TestCase):

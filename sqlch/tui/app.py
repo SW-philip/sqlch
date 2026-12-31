@@ -7,8 +7,7 @@ from textual.binding import Binding
 from textual.reactive import reactive
 
 from sqlch.core.discover import search as rb_search
-from sqlch.core import curation, player, library
-from sqlch.core.player import now_playing_info
+from sqlch.core import client, curation, player, library
 
 
 # a squirrel wearing headphones, dimmed at the foot of the sidebar
@@ -80,6 +79,7 @@ class TransportBar(Static):
         yield Label("s      stop",                classes="transport-hint")
         yield Label("enter  play highlighted",    classes="transport-hint")
         yield Label("p      preview (ducks 10s)", classes="transport-hint")
+        yield Label("x      select a result",     classes="transport-hint")
         yield Label("a      add to library",      classes="transport-hint")
         yield Label("r      refresh library",     classes="transport-hint")
 
@@ -88,11 +88,18 @@ class TransportBar(Static):
         self.set_interval(2, self.refresh_status)
 
     def refresh_status(self) -> None:
+        # the daemon can be busy for seconds, so never ask on the UI thread
+        self.run_worker(self._read_status, thread=True, exclusive=True)
+
+    def _read_status(self) -> None:
         try:
-            info = now_playing_info()
+            resp = client.call({"cmd": "status"})
+            info = resp["now"] if resp else player.now_playing_info()
         except Exception:
             info = {"status": "stopped"}
+        self.app.call_from_thread(self._show_status, info)
 
+    def _show_status(self, info: dict) -> None:
         station_lbl = self.query_one("#np-station", Label)
         track_lbl   = self.query_one("#np-track", Label)
 
@@ -115,6 +122,16 @@ class TransportBar(Static):
         else:
             track_lbl.set_classes("np-stopped")
             track_lbl.update("No track info")
+
+
+class Results(SelectionList):
+    """Search results: the list's own Enter and Space would only tick a row."""
+
+    BINDINGS = [
+        Binding("enter", "app.play",  "Play"),
+        Binding("space", "app.pause", "Pause"),
+        Binding("x",     "select",    "Select"),
+    ]
 
 
 class SQLCH(App):
@@ -157,7 +174,7 @@ class SQLCH(App):
         Binding("s",      "stop",            "Stop"),
         Binding("p",      "preview",         "Preview"),
         Binding("enter",  "play",            "Play"),
-        Binding("a",      "add",             "Add selected"),
+        Binding("a",      "add",             "Add to library"),
         Binding("r",      "refresh_library", "Refresh library"),
     ]
 
@@ -165,6 +182,7 @@ class SQLCH(App):
 
     def __init__(self):
         super().__init__()
+        self._stations: list[dict] = []  # as listed in the library
         self._discover_results: dict[str, dict] = {}
         self._search_timer: threading.Timer | None = None
 
@@ -181,7 +199,7 @@ class SQLCH(App):
                 yield Label("Discover (RadioBrowser)")
                 self.search = Input(placeholder="Search RadioBrowser…")
                 yield self.search
-                self.results = SelectionList()
+                self.results = Results()
                 yield self.results
                 self.status = Label("Ready.", id="status")
                 yield self.status
@@ -192,7 +210,7 @@ class SQLCH(App):
 
     def refresh_library(self) -> None:
         self.library_view.clear()
-        stations = library.list_stations()
+        self._stations = stations = library.list_stations()
         if not stations:
             return
         states = curation.states()
@@ -258,37 +276,56 @@ class SQLCH(App):
 
     # ---- transport ----
 
+    def _command(self, msg: dict, fallback, done: str) -> None:
+        """Have the daemon do it, or fallback() when none is running."""
+        def run() -> None:
+            try:
+                resp = client.call(msg)
+                if resp is None:
+                    fallback()
+                error = None if resp is None or resp.get("ok") else resp.get("error")
+            except Exception as e:
+                error = str(e) or type(e).__name__
+            self.call_from_thread(self.set_status, f"Failed: {error}" if error else done)
+
+        threading.Thread(target=run, daemon=True).start()
+
     def action_pause(self) -> None:
-        player.pause()
-        self.set_status("Paused / resumed.")
+        self._command({"cmd": "pause"}, player.pause, "Paused / resumed.")
 
     def action_stop(self) -> None:
-        player.stop()
-        self.set_status("Stopped.")
+        self._command({"cmd": "stop"}, player.stop, "Stopped.")
 
     def action_preview(self) -> None:
         st = self._highlighted()
         if st is None:
             return
-        name = st.get("name") or "Unknown"
-        currently = player.current()
-        player.preview(st["url"], duration=10)
-        if currently:
-            self.set_status(f"Ducking & previewing (10s): {name}")
-        else:
-            self.set_status(f"Previewing (10s): {name}")
+        self._command({"cmd": "preview", "url": st["url"], "duration": 10},
+                      lambda: player.preview(st["url"], duration=10),
+                      f"Previewing (10s): {st.get('name') or 'Unknown'}")
+
+    def _play_station(self, st: dict) -> None:
+        self._command({"cmd": "play", "query": st["id"]},
+                      lambda: player.play_station(st), f"Playing: {st['name']}")
 
     def action_play(self) -> None:
         st = self._highlighted()
         if st is not None:
-            player.play_station(library.add_discovered_station(st))
-            self.set_status(f"Playing: {st.get('name') or 'Unknown'}")
+            self._play_station(library.add_discovered_station(st))
+            self.refresh_library()
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        idx = self.library_view.index
+        if idx is not None and idx < len(self._stations):
+            self._play_station(self._stations[idx])
 
     def action_add(self) -> None:
         urls = list(self.results.selected)
         if not urls:
-            self.set_status("Nothing selected.")
-            return
+            st = self._highlighted()
+            if st is None:
+                return
+            urls = [st["url"]]
         known = {st["id"] for st in library.list_stations()}
         new = []
         for url in urls:

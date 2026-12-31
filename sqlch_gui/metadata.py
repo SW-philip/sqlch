@@ -31,15 +31,11 @@ def _strip_live_qualifier(title: str) -> str:
     ).strip()
 
 
-def _resolve_cover_entry(artist: str, title: str) -> str | None:
-    if not artist or not title:
-        return None
-    clean_t = _strip_live_qualifier(title)
-    h = hashlib.md5(f"{artist.lower()}|{clean_t.lower()}".encode()).hexdigest()
-    local_path = COVERS_DIR / f"{h}.jpg"
-    if local_path.exists():
-        return str(local_path)
-    return None
+def cover_path(artist: str, title: str) -> Path:
+    """Where a track's cover is kept; a live version shares the studio one's."""
+    clean = _strip_live_qualifier(title)
+    h = hashlib.md5(f"{artist.lower()}|{clean.lower()}".encode()).hexdigest()
+    return COVERS_DIR / f"{h}.jpg"
 
 
 def run_enrich(artist: str, title: str):
@@ -70,15 +66,19 @@ def get_enriched_meta(artist: str, title: str) -> dict | None:
         return None
     try:
         data = json.loads(ENRICHED_JSON.read_text())
-        return data.get(track_key(artist, _strip_live_qualifier(title)))
+        # the cache is keyed by the title as sent
+        return (data.get(track_key(artist, title))
+                or data.get(track_key(artist, _strip_live_qualifier(title))))
     except Exception:
         return None
 
 
 def get_cover_info(artist: str, title: str) -> tuple[str | None, str | None]:
-    local = _resolve_cover_entry(artist, title)
-    if local:
-        return local, "local"
+    if not artist or not title:
+        return None, None
+    local = cover_path(artist, title)
+    if local.exists():
+        return str(local), "local"
     meta = get_enriched_meta(artist, title)
     if meta and meta.get("cover"):
         return meta["cover"], "remote"

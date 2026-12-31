@@ -5,7 +5,6 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import urlparse
 
 from sqlch.core import client, curation, curation_db, discover, library, player, playqueue
 from sqlch.core.daemon import run_daemon
@@ -90,9 +89,10 @@ def _search_result(number: str) -> dict:
 
 def daemon_call(payload: dict):
     """The daemon's reply, or None if it isn't running."""
-    if not client.daemon_available():
-        return None
-    return client.send(payload)
+    try:
+        return client.call(payload)
+    except TimeoutError:
+        _fail('the daemon did not answer in time')
 
 
 def status():
@@ -231,6 +231,8 @@ def dispatch_command(cmd: str, args: list[str]) -> None:
                 player.play_station(st)
             else:
                 _fail('no last played station')
+        elif not resp.get('ok'):
+            _fail(resp.get('error', 'play failed'))
         return
     if cmd == 'play':
         play_cmd(args)
@@ -271,31 +273,35 @@ def dispatch_command(cmd: str, args: list[str]) -> None:
     _fail(f'unknown command: {cmd}')
 
 
+def _station_for(query: str) -> dict | None:
+    """What `play` was given: a saved station, a search result or a stream URL."""
+    station = library.find_station(query)
+    if query.isdigit():
+        # a number is a search result, unless it is all of a station's name
+        if station and query in (station['id'], station['name']):
+            return station
+        return library.add_discovered_station(_search_result(query))
+    if station is None and '://' in query:
+        return library.add_stream_url(query)
+    return station
+
+
 def play_cmd(args: list[str]) -> None:
     if not args:
         _usage('sqlch play <id|name|index|url>')
-    arg = args[0]
-    resp = daemon_call({'cmd': 'play', 'query': arg})
-    if resp:
-        if not resp.get('ok'):
-            _fail(resp.get('error', 'play failed'))
-        return
-    if arg.isdigit():
-        player.play_station(library.add_discovered_station(_search_result(arg)))
-        return
-    station = library.find_station(arg)
-    if station:
+    query = ' '.join(args)
+    try:
+        station = _station_for(query)
+    except ValueError as e:
+        _fail(e)
+    # the daemon looks an unknown name up on RadioBrowser
+    resp = daemon_call({'cmd': 'play', 'query': station['id'] if station else query})
+    if resp is None:
+        if station is None:
+            _fail(f'no station or stream called {query!r}')
         player.play_station(station)
-        return
-    if '://' in arg:
-        station = library.add_station(
-            name=urlparse(arg).netloc or arg,
-            url=arg,
-            allow_existing=True,
-        )
-        player.play_station(station)
-        return
-    _fail(f'no station or stream called {arg!r}')
+    elif not resp.get('ok'):
+        _fail(resp.get('error', 'play failed'))
 
 
 def list_cmd() -> None:
@@ -440,15 +446,12 @@ def record_cmd(args: list[str]) -> None:
 def preview_cmd(args: list[str]) -> None:
     if not args:
         _usage('sqlch preview <index|url>')
-    arg = args[0]
-    resp = daemon_call({'cmd': 'preview', 'url': arg})
-    if resp:
-        return
-    if arg.isdigit():
-        url = _search_result(arg)['url']
-    else:
-        url = arg
-    try:
-        player.preview(url)
-    except ValueError as e:
-        _fail(e)
+    url = _search_result(args[0])['url'] if args[0].isdigit() else args[0]
+    resp = daemon_call({'cmd': 'preview', 'url': url})
+    if resp is None:
+        try:
+            player.preview(url)
+        except ValueError as e:
+            _fail(e)
+    elif not resp.get('ok'):
+        _fail(resp.get('error', 'preview failed'))

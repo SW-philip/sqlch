@@ -1,5 +1,5 @@
-"""ICY title splitting and the enrichment cache key. Stdlib only: the gui env
-has no requests, so it can't import these from player or enrich."""
+"""ICY title splitting and the enrichment cache key. Stdlib only: the gui
+imports it at startup, and player or enrich would pull in requests."""
 
 import html
 import re

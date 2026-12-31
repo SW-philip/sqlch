@@ -2,7 +2,7 @@
 let
   cfg = config.sqlch.gui;
 
-  sqlchGuiPython = pkgs.python3.withPackages (ps: with ps; [ pygobject3 numpy ]);
+  sqlchGuiPython = pkgs.python3.withPackages (ps: with ps; [ pygobject3 numpy requests ]);
 
   launcher = pkgs.writeShellScriptBin "sqlch-gui" ''
     # Deliberately not appending the inherited $GI_TYPELIB_PATH / $LD_LIBRARY_PATH /

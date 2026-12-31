@@ -76,7 +76,7 @@ def available() -> bool:
     return bool(_address()) and _token() is not None
 
 
-# stdlib urllib: the gui's python env has no requests, and panes call
+# stdlib urllib: the gui runs without requests, and panes call
 # browse/search in the gui process.
 def _open(path: str, params: dict | None = None) -> bytes:
     url = _server() + path + (f"?{urlencode(params)}" if params else "")

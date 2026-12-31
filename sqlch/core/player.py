@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import html
 import json
 import os
 import socket
@@ -12,7 +11,7 @@ from typing import Any
 
 from sqlch.core import curation, enrich, handoff, library, notify
 from sqlch.core.paths import runtime_dir
-from sqlch.core.tracks import split_title
+from sqlch.core.tracks import parse_icy
 from sqlch.core.urlcheck import is_stream_url, require_stream_url
 from sqlch.sources.base import Target, make_item
 from sqlch.sources.youtube import ytdlp_path
@@ -40,6 +39,9 @@ _item_started: float | None = None  # monotonic time play_target last started an
 _target: Target | None = None  # what _current was started from, for mpv items
 _queued: dict[str, Any] | None = None  # the item mpv plays next by itself, see enqueue()
 _preview_timer: threading.Timer | None = None
+_duck_lock = threading.Lock()
+_ducks = 0  # previews playing over the main stream
+_duck_from = 100  # its volume before the first of them
 _metadata_thread: threading.Thread | None = None
 _metadata_stop = threading.Event()
 # (stream position, raw icy title) per ICY change, keyed by where in the
@@ -118,10 +120,6 @@ def mpv_set_metadata(key: str, value: Any) -> None:
     mpv_command("set_property_string", f"metadata/{key}", str(value))
 
 
-def _parse_icy(title: str) -> tuple[str | None, str | None]:
-    return split_title(html.unescape(title)) if title else (None, None)
-
-
 def _apply_enrichment_now(artist: str | None, track: str, station_name: str) -> None:
     meta = enrich.enrich_track(artist or "", track)
     album = meta.get("album") or station_name
@@ -172,12 +170,11 @@ def displayed_title() -> str | None:
     return title_at(ts["pos"]) if ts else None
 
 
-def _watch_metadata(station_name: str, station_id: str | None = None) -> None:
-    _metadata_stop.clear()
+def _watch_metadata(station_name: str, station_id: str | None, stopped: threading.Event) -> None:
     last_seen: str | None = None
     _mpv_ipc({"command": ["observe_property", 1, "metadata"]})
 
-    while not _metadata_stop.is_set():
+    while not stopped.is_set():
         meta = mpv_get("metadata")
         if not meta:
             time.sleep(0.5)
@@ -185,14 +182,10 @@ def _watch_metadata(station_name: str, station_id: str | None = None) -> None:
         icy = meta.get("icy-title") or meta.get("title")
         if icy and icy != last_seen:
             last_seen = icy
-            artist, track = _parse_icy(icy)
+            artist, track = parse_icy(icy)
             _log_icy(icy)
             if track:
-                try:
-                    _apply_enrichment_now(artist, track, station_name)
-                except Exception:
-                    pass
-                try:
+                try:  # first: enrichment waits on the network, a track cut can't
                     from sqlch.core import recorder
                     recorder.on_track_change(artist, track)
                 except Exception:
@@ -202,6 +195,10 @@ def _watch_metadata(station_name: str, station_id: str | None = None) -> None:
                         curation.record_heard(station_id, icy)
                     except Exception:
                         pass
+                try:
+                    _apply_enrichment_now(artist, track, station_name)
+                except Exception:
+                    pass
         time.sleep(0.5)
 
 
@@ -353,7 +350,7 @@ def is_paused() -> bool:
 
 
 def play_station(station: dict[str, Any]) -> None:
-    global _current, _metadata_thread
+    global _current, _metadata_thread, _metadata_stop
 
     url = station.get("url")
     if not url:
@@ -374,9 +371,11 @@ def play_station(station: dict[str, Any]) -> None:
         library.record_play(sid)
 
     if _wait_for_ipc():
+        # its own event: clearing a shared one could revive the last station's watcher
+        _metadata_stop = threading.Event()
         _metadata_thread = threading.Thread(
             target=_watch_metadata,
-            args=(station.get("name", "Station"), sid),
+            args=(station.get("name", "Station"), sid, _metadata_stop),
             daemon=True,
         )
         _metadata_thread.start()
@@ -570,23 +569,36 @@ def preview(url: str, duration: int = 10) -> None:
 
     if was_playing:
         def _ducked_preview() -> None:
+            global _ducks, _duck_from
+            with _duck_lock:
+                if not _ducks:
+                    vol = mpv_get("volume")
+                    _duck_from = 100 if vol is None else round(vol)
+                _ducks += 1
             _fade_volume(20, steps=20, duration=1.0)
 
-            proc = subprocess.Popen(
-                [
-                    "ffplay",
-                    "-nodisp",
-                    "-autoexit",
-                    "-loglevel", "quiet",
-                    "-t", str(duration),
-                    "-i", url,
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            proc.wait()
-            _fade_volume(100, steps=20, duration=1.0)
+            try:
+                subprocess.run(
+                    [
+                        "ffplay",
+                        "-nodisp",
+                        "-autoexit",
+                        "-loglevel", "quiet",
+                        "-t", str(duration),
+                        "-i", url,
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                notify.notify("sqlch error", "Previewing over a stream needs ffplay")
+            finally:
+                with _duck_lock:
+                    _ducks -= 1
+                    last = not _ducks
+                if last:
+                    _fade_volume(_duck_from, steps=20, duration=1.0)
 
         threading.Thread(target=_ducked_preview, daemon=True).start()
 
@@ -659,14 +671,14 @@ def now_playing_info() -> dict:
 
     info: dict = {"status": "playing", "station": station_name}
     if icy:
-        artist, track = _parse_icy(icy)
+        artist, track = parse_icy(icy)
         info["artist"] = artist
         info["track"] = track
     return info
 
 
-def status_string() -> str:
-    info = now_playing_info()
+def status_string(info: dict | None = None) -> str:
+    info = info or now_playing_info()
     if info["status"] == "stopped":
         return "Not playing"
     lines = []

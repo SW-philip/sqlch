@@ -7,6 +7,7 @@
 , ffmpeg
 , playerctl
 , yt-dlp
+, libnotify
 }:
 
 python3Packages.buildPythonApplication {
@@ -30,10 +31,10 @@ python3Packages.buildPythonApplication {
     pydbus
   ];
 
-  # The code calls pkill, ffmpeg/ffprobe, playerctl and yt-dlp by name.
-  # SQLCH_YTDLP / SQLCH_PLAYERCTL still override the last two.
+  # The code calls pkill, ffmpeg/ffprobe/ffplay, playerctl, yt-dlp and
+  # notify-send by name. SQLCH_YTDLP / SQLCH_PLAYERCTL still override theirs.
   makeWrapperArgs = [
-    "--prefix" "PATH" ":" (lib.makeBinPath [ procps ffmpeg playerctl yt-dlp ])
+    "--prefix" "PATH" ":" (lib.makeBinPath [ procps ffmpeg playerctl yt-dlp libnotify ])
     "--set" "MPV_BIN" "${mpv}/bin/mpv"
     "--set" "SQLCH_MPRIS_PLUGIN" "${mpvScripts.mpris}/share/mpv/scripts/mpris.so"
   ];

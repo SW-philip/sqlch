@@ -1,5 +1,5 @@
 """Podcast directory clients: Apple Podcasts search and Podcast Index.
-urllib only, the gui env has no requests. Each search returns plain show
+urllib only, the gui runs without requests. Each search returns plain show
 dicts {feed_url, title, artist, genre, image}; podcasts.py merges them."""
 
 import hashlib

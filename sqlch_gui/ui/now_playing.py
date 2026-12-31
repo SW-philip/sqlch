@@ -1,6 +1,5 @@
 """The Now Playing card: cover art, previous tracks, transport and volume."""
 
-import hashlib
 import html
 import json
 import subprocess
@@ -485,8 +484,7 @@ class NowPlayingPanel(Gtk.Box):
             return  # track already changed, bail
         path, mode = metadata.get_cover_info(artist, title)
         if mode == "remote" and path:
-            h = hashlib.md5(f"{artist.lower()}|{title.lower()}".encode()).hexdigest()
-            local_path = metadata.COVERS_DIR / f"{h}.jpg"
+            local_path = metadata.cover_path(artist, title)
             if metadata.download_cover(path, local_path):
                 path = str(local_path)
                 mode = "local"

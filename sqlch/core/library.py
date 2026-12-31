@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
-from sqlch.core.paths import data_dir
+from sqlch.core.paths import data_dir, locked, write_private
 from sqlch.core.urlcheck import require_stream_url
 
 LIBRARY_VERSION = 1
@@ -21,10 +23,17 @@ def _now() -> int:
     return int(time.time())
 
 
-def _atomic_write(path: Path, data: dict):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
-    tmp.replace(path)
+def _write(path: Path, data: dict):
+    write_private(path, json.dumps(data, indent=2, sort_keys=True))
+
+
+def _locked(fn):
+    """The GUI edits library.json too (sqlch_gui/library.py), under this lock."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with locked(data_dir() / "library.lock"):
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _normalize_id(name: str) -> str:
@@ -95,7 +104,7 @@ def load() -> dict:
 
     if not path.exists():
         lib = _default_library()
-        _atomic_write(path, lib)
+        _write(path, lib)
         return lib
 
     try:
@@ -111,7 +120,7 @@ def load() -> dict:
 
 
 def save(lib: dict):
-    _atomic_write(_library_path(), lib)
+    _write(_library_path(), lib)
 
 
 def list_stations(category: str | None = None) -> list[dict]:
@@ -137,6 +146,7 @@ def find_station(query: str) -> dict | None:
     return None
 
 
+@_locked
 def add_station(
     *,
     name: str,
@@ -177,6 +187,7 @@ def add_station(
     return st
 
 
+@_locked
 def update_station(station_id: str, updates: dict) -> dict:
     lib = load()
 
@@ -194,6 +205,7 @@ def update_station(station_id: str, updates: dict) -> dict:
     raise KeyError(f"Station '{station_id}' not found")
 
 
+@_locked
 def remove_station(station_id: str) -> bool:
     lib = load()
     before = len(lib["stations"])
@@ -206,6 +218,7 @@ def remove_station(station_id: str) -> bool:
     return True
 
 
+@_locked
 def record_play(station_id: str):
     lib = load()
 
@@ -237,3 +250,19 @@ def add_discovered_station(st: dict) -> dict:
         source={"type": "radiobrowser", "origin": st.get("stationuuid")},
         allow_existing=True,
     )
+
+
+def add_stream_url(url: str) -> dict:
+    """The station for a bare stream URL, added under its host's name if new."""
+    url = require_stream_url(url)
+    stations = list_stations()
+    for st in stations:
+        if st["url"] == url:
+            return st
+    u = urlparse(url)
+    host = u.netloc.rpartition("@")[2]
+    taken = {st["id"] for st in stations}
+    names = [host, f"{host} {u.path.strip('/').replace('/', ' ')}".strip()]
+    names += [f"{names[1]} {n}" for n in range(2, len(stations) + 3)]
+    name = next(n for n in names if _normalize_id(n) not in taken)
+    return add_station(name=name, url=url)

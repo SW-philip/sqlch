@@ -1,6 +1,8 @@
+import fcntl
 import os
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -46,6 +48,16 @@ def write_private(path: Path, text: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+@contextmanager
+def locked(path: Path):
+    """Hold a lock file, so the daemon, CLI and GUI take turns at
+    read-change-write. Not reentrant: nesting it on one path deadlocks."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def set_aside(path: Path) -> Path:

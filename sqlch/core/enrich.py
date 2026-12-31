@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -10,10 +11,13 @@ from typing import Any
 import requests
 
 from sqlch.core import spoti
-from sqlch.core.paths import cache_dir
+from sqlch.core.paths import cache_dir, locked, write_private
 from sqlch.core.tracks import track_key
 
+log = logging.getLogger(__name__)
+
 CACHE_TTL = 60 * 60 * 24 * 30  # 30 days
+RETRY_AFTER = 60 * 60  # when Spotify failed, rather than found nothing
 
 # a result with more of these filled in replaces one with fewer
 _QUALITY_FIELDS = ('album', 'year', 'cover', 'genres', 'isrc')
@@ -58,7 +62,7 @@ def _load_cache() -> dict[str, Any]:
 
 
 def _save_cache(db: dict[str, Any]) -> None:
-    _cache_file().write_text(json.dumps(db, indent=2))
+    write_private(_cache_file(), json.dumps(db, indent=2))
 
 
 def _enrich_musicbrainz(artist: str, track: str) -> dict[str, Any]:
@@ -138,7 +142,14 @@ def _mb_genres_for_recording(recording_id: str | None) -> list:
 
 
 def enrich_track(artist: str, track: str) -> dict[str, Any]:
-    """Track metadata from the cache, else Spotify, else MusicBrainz."""
+    """Track metadata from the cache, else Spotify, else MusicBrainz. One
+    lookup at a time: the daemon and the GUI ask about the same track at once,
+    and whoever waited finds it cached."""
+    with locked(cache_dir() / "enriched.lock"):
+        return _enrich_track(artist, track)
+
+
+def _enrich_track(artist: str, track: str) -> dict[str, Any]:
     db = _load_cache()
     key = track_key(artist, track)
     cached = db.get(key)
@@ -157,7 +168,12 @@ def enrich_track(artist: str, track: str) -> dict[str, Any]:
 
     base = _empty_result(artist, track)
 
-    sp = spoti.enrich(artist, track)
+    sp, failed = None, False
+    try:
+        sp = spoti.enrich(artist, track)
+    except Exception as e:
+        failed = True
+        log.warning("spotify lookup failed: %s", e)
     if sp:
         base.update({
             'artist':    sp['artist'],
@@ -177,7 +193,7 @@ def enrich_track(artist: str, track: str) -> dict[str, Any]:
             if v is not None:
                 base[k] = v
 
-    base['ts'] = _now()
+    base['ts'] = _now() - (CACHE_TTL - RETRY_AFTER if failed else 0)
 
     if cached is None or _quality_score(base) >= _quality_score(cached):
         db[key] = base

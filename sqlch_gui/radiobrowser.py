@@ -1,10 +1,14 @@
 """RadioBrowser lookups by name and by tag."""
 
 import json
+import os
 import urllib.parse
 import urllib.request
 
-_RB_API = "de1.api.radio-browser.info"
+
+def _base_url() -> str:
+    # as in sqlch.core.discover, which would pull in requests
+    return os.environ.get("SQLCH_RADIOBROWSER_BASE", "https://de1.api.radio-browser.info/json")
 
 
 def _with_params(url: str, **params: object) -> str:
@@ -40,7 +44,7 @@ def search(query: str, limit: int = 25, offset: int = 0) -> list[dict]:
     if not query.strip():
         return []
     url = (
-        f"https://{_RB_API}/json/stations/byname/"
+        f"{_base_url()}/stations/byname/"
         f"{urllib.parse.quote(query, safe='')}?hidebroken=true&order=name"
     )
     return _fetch_stations(url, limit, offset)
@@ -53,7 +57,7 @@ def search_by_tag(tag: str, limit: int = 25, offset: int = 0) -> list[dict]:
         return []
     # lowercased above: bytag is case-sensitive and the directory's tags are lowercase
     url = (
-        f"https://{_RB_API}/json/stations/bytag/{urllib.parse.quote(tag, safe='')}"
+        f"{_base_url()}/stations/bytag/{urllib.parse.quote(tag, safe='')}"
         "?order=votes&reverse=true&hidebroken=true"
     )
     return _fetch_stations(url, limit, offset)

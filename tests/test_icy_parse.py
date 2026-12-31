@@ -1,6 +1,6 @@
 import unittest
 
-from sqlch.core.player import _parse_icy
+from sqlch.core.tracks import parse_icy as _parse_icy
 from sqlch_gui.metadata import parse_icy
 
 

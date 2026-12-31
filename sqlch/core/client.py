@@ -10,10 +10,6 @@ def _control_sock() -> Path:
     return runtime_dir() / 'control.sock'
 
 
-def daemon_available() -> bool:
-    return _control_sock().exists()
-
-
 def send(msg: dict[str, Any], timeout: float = 1.5) -> dict[str, Any]:
     sock = _control_sock()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -29,3 +25,13 @@ def send(msg: dict[str, Any], timeout: float = 1.5) -> dict[str, Any]:
     if not data:
         return {'ok': False, 'error': 'no response'}
     return json.loads(data.decode('utf-8', errors='replace'))
+
+
+def call(msg: dict[str, Any], timeout: float = 20.0) -> dict[str, Any] | None:
+    """The daemon's reply, or None if it isn't running. A killed daemon leaves
+    its socket behind, so only connecting tells. Starting a stream or searching
+    can take seconds, hence the timeout."""
+    try:
+        return send(msg, timeout)
+    except (FileNotFoundError, ConnectionRefusedError):
+        return None

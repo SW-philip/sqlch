@@ -53,16 +53,10 @@ def mpv_get_property(prop: str):
             s.settimeout(0.5)
             s.connect(str(MPV_SOCK))
             s.sendall((json.dumps({"command": ["get_property", prop]}) + "\n").encode())
-            buf = b""
-            while not buf.endswith(b"\n"):
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-        if buf.strip():
-            resp = json.loads(buf.decode())
-            if resp.get("error") == "success":
-                return resp.get("data")
+            for line in s.makefile("rb"):
+                resp = json.loads(line)
+                if "event" not in resp:  # mpv sends events to every client, unasked
+                    return resp.get("data") if resp.get("error") == "success" else None
     except Exception:
         pass
     return None

@@ -1,6 +1,4 @@
-import base64
 import json
-import os
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -8,9 +6,8 @@ from typing import Any
 
 import requests
 
-from sqlch.core import accounts
-from sqlch.core.paths import cache_dir, write_private
-from sqlch.core.spotify_auth import api_base, auth_base
+from sqlch.core.paths import cache_dir
+from sqlch.core.spotify_auth import api_base
 from sqlch.core.tracks import track_key
 
 CACHE_TTL = 60 * 60 * 24 * 30  # 30 days
@@ -26,10 +23,6 @@ def _artist_cache() -> Path:
 
 def _album_cache() -> Path:
     return cache_dir() / 'spotify_albums.json'
-
-
-def _token_cache() -> Path:
-    return cache_dir() / 'spotify_token.json'
 
 
 def _now() -> int:
@@ -52,29 +45,9 @@ def _save_json(path: Path, data: dict):
 
 
 def _get_token() -> str | None:
-    if _token_cache().exists():
-        try:
-            tok = json.loads(_token_cache().read_text())
-            if tok.get('expires_at', 0) > time.time():
-                return tok['access_token']
-        except Exception:
-            pass
-    cid, sec = accounts.get('spotify') or (
-        os.getenv('SPOTIFY_CLIENT_ID'), os.getenv('SPOTIFY_CLIENT_SECRET'))
-    if not cid or not sec:
-        return None
-    auth = base64.b64encode(f'{cid}:{sec}'.encode()).decode()
-    r = requests.post(
-        f'{auth_base()}/api/token',
-        headers={'Authorization': f'Basic {auth}'},
-        data={'grant_type': 'client_credentials'},
-        timeout=8,
-    )
-    r.raise_for_status()
-    tok = r.json()
-    tok['expires_at'] = time.time() + tok['expires_in'] - 30
-    write_private(_token_cache(), json.dumps(tok))
-    return tok['access_token']
+    """The app token, from the same keys the Spotify source uses."""
+    from sqlch.sources import spotify  # late: sources import core
+    return spotify._token() if spotify.available() else None
 
 
 def _search_track(artist: str, track: str, token: str) -> dict | None:

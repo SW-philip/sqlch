@@ -9,6 +9,7 @@ player.py imports this module, so this one reaches player lazily, via _mpv()."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 import time
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlch.core import config, notify
+from sqlch.core.tracks import parse_icy
 
 _CODEC_EXT = {
     "aac": ".m4a",
@@ -84,6 +86,21 @@ def format_tracklist(entries: list[tuple[float, str | None, str | None]]) -> str
 
 
 # ---- finalize: raw dump -> tagged file ----
+
+def _wait_closed(raw: Path, pid: int | None, timeout: float = 5.0) -> None:
+    """Wait for mpv to close a dump. It does so a moment after being told to,
+    and only then writes out the last ~128 KB: several seconds of music."""
+    target = os.path.realpath(raw)
+    fds = Path(f"/proc/{pid}/fd")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if not any(os.path.realpath(fd) == target for fd in fds.iterdir()):
+                return
+        except OSError:
+            return  # mpv is gone, and its files with it
+        time.sleep(0.05)
+
 
 def _probe_codec(path: Path) -> str | None:
     try:
@@ -187,7 +204,7 @@ def start(mode: str, station: dict[str, Any] | None) -> dict[str, Any]:
         meta = p.mpv_get("metadata") or {}
         icy = meta.get("icy-title") or meta.get("title")
         if icy:
-            artist, title = p._parse_icy(icy)
+            artist, title = parse_icy(icy)
         fmeta = p.mpv_get("filtered-metadata") or {}
         genre = fmeta.get("icy-genre") or fmeta.get("genre")
 
@@ -225,12 +242,13 @@ def on_track_change(artist: str | None, title: str | None) -> None:
         _session["seq"] += 1
         new_raw = _raw_path(_session["started_at"], _session["seq"])
         old_raw = _session["raw"]
+        pid = p.mpv_get("pid")
         p.mpv_command("set_property", "stream-record", str(new_raw))
         _session["raw"] = new_raw
         partial = _session["first_file"]
         _session["first_file"] = False
         station_name = _session["station"].get("name", "Station")
-    _spawn_finalizer(_finalize_track, old_raw, station_name, prev_track, partial)
+    _spawn_finalizer(_finalize_track, old_raw, station_name, prev_track, partial, pid)
 
 
 def stop() -> dict[str, Any]:
@@ -242,8 +260,9 @@ def stop() -> dict[str, Any]:
         _session = None
     p = _mpv()
     if p.mpv_socket().exists():
+        pid = p.mpv_get("pid")
         p.mpv_command("set_property", "stream-record", "")
-        time.sleep(0.2)  # give mpv a beat to flush + close the dump
+        _wait_closed(sess["raw"], pid)
 
     station_name = sess["station"].get("name", "Station")
     if sess["mode"] == "track":
@@ -280,7 +299,9 @@ def _finalize_track(
     station_name: str,
     track: tuple[str | None, str | None],
     partial: bool,
+    pid: int | None = None,
 ) -> None:
+    _wait_closed(raw, pid)
     artist, title = track
     stem = f"{artist} - {title}" if artist and title else (title or raw.stem)
     tags = {

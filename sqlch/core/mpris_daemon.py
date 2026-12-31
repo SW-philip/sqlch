@@ -1,19 +1,25 @@
 """Publishes playback as org.mpris.MediaPlayer2.sqlch on the session D-Bus,
-polling mpv for ICY titles and enriching them (Spotify, MusicBrainz)."""
+polling the player for its state and enriching a station's ICY titles
+(Spotify, MusicBrainz)."""
 
 from __future__ import annotations
 
-import os
+import logging
 import threading
-import time
+from pathlib import Path
 from typing import Any
 
 from gi.repository import GLib
 from pydbus import SessionBus
 from pydbus.generic import signal
 
-from sqlch.core import enrich, transport
-from sqlch.core.player import mpv_get, mpv_command, _parse_icy
+from sqlch.core import enrich, library, player, transport
+from sqlch.core.player import mpv_get, mpv_command
+from sqlch.core.tracks import is_station_ident, parse_icy
+
+log = logging.getLogger(__name__)
+
+POLL_SECS = 1.0
 
 # ---- constants ----
 
@@ -129,8 +135,7 @@ class SQLCHMPRIS:
         self._playback_status: str = "Stopped"
         self._metadata: dict[str, Any] = {}
         self._volume: float = 1.0
-        self._last_icy: str | None = None
-        self._last_trackid: str = "/org/mpris/MediaPlayer2/Track/0"
+        self._shown: tuple | None = None  # what _metadata describes
         self._stop = threading.Event()
 
     # --- org.freedesktop.DBus.Properties ---
@@ -181,7 +186,8 @@ class SQLCHMPRIS:
 
     @property
     def Volume(self) -> float:
-        return self._volume
+        vol = mpv_get("volume")
+        return self._volume if vol is None else vol / 100
 
     @Volume.setter
     def Volume(self, v: float) -> None:
@@ -205,19 +211,20 @@ class SQLCHMPRIS:
     # --- Player commands ---
 
     def Play(self) -> None:
-        mpv_command("set_property", "pause", "no")
-        self._set_status("Playing")
+        if player.current() and player.is_paused():
+            self.PlayPause()
 
     def Pause(self) -> None:
-        mpv_command("set_property", "pause", "yes")
-        self._set_status("Paused")
-
-    def Stop(self) -> None:
-        mpv_command("quit")
-        self._set_status("Stopped")
+        if player.current() and not player.is_paused():
+            self.PlayPause()
 
     def PlayPause(self) -> None:
-        mpv_command("cycle", "pause")
+        player.pause()
+        self._set_status(self._read_status())
+
+    def Stop(self) -> None:
+        transport.stop()
+        self._set_status("Stopped")
 
     def Next(self) -> None:
         transport.next_cmd()
@@ -245,42 +252,84 @@ class SQLCHMPRIS:
             return False  # one-shot idle callback
         GLib.idle_add(_emit)
 
-    def _update_metadata(self, station_name: str, icy_title: str) -> None:
-        artist, track = _parse_icy(icy_title)
-        if not track:
-            return
+    def _read_status(self) -> str:
+        # without a current item mpv may still be playing, left by the CLI or
+        # by a daemon that was restarted
+        if player.current() is None and mpv_get("idle-active") is not False:
+            return "Stopped"
+        return "Paused" if player.is_paused() else "Playing"
 
-        meta = enrich.enrich_track(artist or "", track)
-
-        mpris_meta: dict[str, Any] = {
-            "mpris:trackid": self._last_trackid,
-            "xesam:title":   meta.get("track") or track,
-            "xesam:artist":  [meta.get("artist") or artist] if (meta.get("artist") or artist) else [],
-            "xesam:album":   meta.get("album") or station_name,
+    def _set_metadata(self, title: str | None, artist: str | None, album: str | None,
+                      art: str | None = None, genres: list | None = None,
+                      year: Any = None) -> None:
+        meta: dict[str, Any] = {
+            "mpris:trackid": "/org/mpris/MediaPlayer2/Track/0",
+            "xesam:title": title or "",
+            "xesam:artist": [artist] if artist else [],
         }
-        if meta.get("genres"):
-            mpris_meta["xesam:genre"] = meta["genres"]
-        if meta.get("year"):
-            mpris_meta["xesam:contentCreated"] = str(meta["year"])
-        if meta.get("cover"):
-            mpris_meta["mpris:artUrl"] = meta["cover"]
+        if album:
+            meta["xesam:album"] = album
+        if genres:
+            meta["xesam:genre"] = genres
+        if year:
+            meta["xesam:contentCreated"] = str(year)
+        if art:
+            meta["mpris:artUrl"] = Path(art).as_uri() if art.startswith("/") else art
+        self._metadata = meta
+        self._emit_changed({"Metadata": dict_to_a_sv(meta)})
 
-        self._metadata = mpris_meta
-        self._emit_changed({"Metadata": dict_to_a_sv(self._metadata)})
+    def _enrich(self, shown: tuple, artist: str, track: str, station: str) -> None:
+        meta = enrich.enrich_track(artist, track)
+        if self._shown != shown:
+            return  # the track changed while the lookup ran
+        self._set_metadata(meta.get("track") or track, meta.get("artist") or artist,
+                           meta.get("album") or station, art=meta.get("cover"),
+                           genres=meta.get("genres"), year=meta.get("year"))
 
     # --- Watcher thread ---
 
-    def start_watcher(self, station: str = "Radio") -> None:
-        """Poll mpv for ICY title changes on a background thread."""
+    def poll(self) -> None:
+        """Publish what changed in the player since the last call."""
+        status = self._read_status()
+        self._set_status(status)
+        if status == "Stopped":
+            if self._shown is not None:
+                self._shown, self._metadata = None, {}
+                self._emit_changed({"Metadata": dict_to_a_sv({})})
+            return
+
+        cur = player.current()
+        item = cur["item"] if cur else library.last_played_station() or {}
+        if cur and cur.get("type") == "item":
+            shown = (item.get("source"), item.get("id"), item.get("art"))
+            if shown != self._shown:
+                self._shown = shown
+                self._set_metadata(item.get("title"), item.get("artist"), item.get("album"),
+                                   art=item.get("art"))
+            return
+
+        meta = mpv_get("metadata") or {}
+        icy = meta.get("icy-title") or meta.get("title") or ""
+        shown = ("radio", item.get("id"), icy)
+        if shown == self._shown:
+            return
+        self._shown = shown
+        station = item.get("name") or "Radio"
+        artist, track = parse_icy(icy)
+        if not track or is_station_ident(artist, track, station):
+            self._set_metadata(station, None, None)
+            return
+        self._set_metadata(track, artist, station)
+        threading.Thread(target=self._enrich, args=(shown, artist or "", track, station),
+                         daemon=True).start()
+
+    def start_watcher(self) -> None:
         def _run() -> None:
-            while not self._stop.is_set():
-                mpv_meta = mpv_get("metadata") or {}
-                icy = mpv_meta.get("icy-title") or mpv_meta.get("title")
-                if icy and icy != self._last_icy:
-                    self._last_icy = icy
-                    self._set_status("Playing")
-                    self._update_metadata(station, icy)
-                time.sleep(0.5)
+            while not self._stop.wait(POLL_SECS):
+                try:
+                    self.poll()
+                except Exception:
+                    log.exception("mpris poll failed")
 
         threading.Thread(target=_run, daemon=True, name="mpris-watcher").start()
 
@@ -289,11 +338,10 @@ SQLCHMPRIS.__doc__ = MPRIS_XML  # pydbus reads the interface from here
 
 
 def main() -> None:
-    station = os.environ.get("SQLCH_STATION_NAME", "Radio")
-    bus     = SessionBus()
-    mpris   = SQLCHMPRIS()
+    bus = SessionBus()
+    mpris = SQLCHMPRIS()
     bus.publish(BUS_NAME, (OBJ_PATH, mpris))
-    mpris.start_watcher(station)
+    mpris.start_watcher()
     GLib.MainLoop().run()
 
 
