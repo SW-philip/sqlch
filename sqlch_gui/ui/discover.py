@@ -2,10 +2,14 @@
 
 import html
 import threading
+import time
 
 from gi.repository import Gtk, GLib
 from .. import daemon, library, radiobrowser
 from .banner import RibbonBanner, PennantTag
+
+PREVIEW_ICON, STOP_ICON = "audio-headphones-symbolic", "media-playback-stop-symbolic"
+POLL_LAG = 2.0  # a status asked for before a click can land this long after it
 
 GENRE_TAGS = ["Jazz", "News", "Rock", "Electronic", "Classical", "Talk", "Ambient", "Sports", "80s"]
 
@@ -24,6 +28,9 @@ class DiscoverPanel(Gtk.Box):
         self._page_size = 25
         self._search_gen = 0
         self._load_more_row: Gtk.Widget | None = None
+        self._preview_btns: list[tuple[str, Gtk.Button]] = []
+        self._previewing: str | None = None
+        self._preview_clicked = 0.0
 
         search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
         self.ent_query = Gtk.Entry(placeholder_text="Search RadioBrowser…")
@@ -101,6 +108,7 @@ class DiscoverPanel(Gtk.Box):
         self.spinner.start()
         while child := self.results_box.get_first_child():
             self.results_box.remove(child)
+        self._preview_btns = []
 
         gen = self._search_gen
         threading.Thread(
@@ -135,6 +143,7 @@ class DiscoverPanel(Gtk.Box):
         self.ent_query.set_text("")
         while child := self.results_box.get_first_child():
             self.results_box.remove(child)
+        self._preview_btns = []
         self._results = []
         self._active_term = ""
         self._load_more_row = None
@@ -174,6 +183,12 @@ class DiscoverPanel(Gtk.Box):
             rate_lbl.add_css_class("small-badge")
             rate_lbl.set_valign(Gtk.Align.CENTER)
             row.append(rate_lbl)
+
+        btn_preview = Gtk.Button()
+        btn_preview.connect("clicked", lambda b, u=r["url"]: self.on_preview(u))
+        self._preview_btns.append((r["url"], btn_preview))
+        self._mark_preview(r["url"], btn_preview)
+        row.append(btn_preview)
 
         btn_import = Gtk.Button(icon_name="bookmark-new-symbolic")
         btn_import.set_tooltip_text("Add to library")
@@ -223,6 +238,33 @@ class DiscoverPanel(Gtk.Box):
             args=(gen, len(self._results)),
             daemon=True,
         ).start()
+
+    # ---- previews ----
+
+    def _mark_preview(self, url: str, btn: Gtk.Button):
+        on = url == self._previewing
+        btn.set_icon_name(STOP_ICON if on else PREVIEW_ICON)
+        btn.set_tooltip_text("Stop preview" if on else "Preview for 10 seconds")
+
+    def _show_preview(self, url: str | None):
+        if url == self._previewing:
+            return
+        self._previewing = url
+        for u, btn in self._preview_btns:
+            self._mark_preview(u, btn)
+
+    def set_preview(self, url: str | None):
+        """What the daemon says is previewing."""
+        if time.monotonic() - self._preview_clicked > POLL_LAG:
+            self._show_preview(url)
+
+    def on_preview(self, url: str):
+        stopping = url == self._previewing
+        self._preview_clicked = time.monotonic()
+        self._show_preview(None if stopping else url)
+        msg = {"cmd": "stop_preview"} if stopping else {"cmd": "preview", "url": url, "duration": 10}
+        # stopping what plays can take a while
+        threading.Thread(target=lambda: daemon.send(msg), daemon=True).start()
 
     def on_import(self, station: dict):
         err = library.add_url(station["name"], station["url"])

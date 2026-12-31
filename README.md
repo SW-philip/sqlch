@@ -172,6 +172,10 @@ stop sqlch advancing the queue when Spotify stops.
 **TUI keys:** Enter plays, `p` previews, Space pauses, `s` stops, `x` ticks
 results, `a` adds the ticked or highlighted ones.
 
+**GUI previews:** the headphones button on a Discover result plays it for 10
+seconds, over whatever is on; press it again to stop. Library stations have
+*Preview* in their right-click menu.
+
 **GUI theme:** colors are read from `export NAME="value"` lines in a
 `palette.sh`, and reload when it changes. `_DEFAULTS` in
 `sqlch_gui/palette.py` lists the keys.

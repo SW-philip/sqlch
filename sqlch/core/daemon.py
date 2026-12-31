@@ -91,7 +91,7 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         from sqlch.core import recorder
         cur, now = player.current(), player.now_playing_info()
         resp = {'ok': True, 'status': player.status_string(now), 'now': now, 'current': cur,
-                'recording': recorder.status()}
+                'recording': recorder.status(), 'preview': player.previewing()}
         if cur:
             resp['paused'] = player.is_paused()
         if cur and cur.get('type') == 'item':
@@ -166,6 +166,9 @@ def _handle(msg: dict[str, Any]) -> dict[str, Any]:
         return {'ok': True}
     if cmd == 'go_live':
         player.go_live()
+        return {'ok': True}
+    if cmd == 'stop_preview':
+        player.stop_preview()
         return {'ok': True}
     if cmd == 'preview':
         url = (msg.get('url') or '').strip()

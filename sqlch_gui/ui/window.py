@@ -185,6 +185,7 @@ class SqlchPopupWindow(Gtk.ApplicationWindow):
             self._missed_polls, resp is not None)
         self.now_playing.set_connected(connected)
         recording = resp.get("recording") if resp else None
+        self.discover.set_preview(resp.get("preview") if resp else None)
         host = None
         if remote and connected:
             # The card shows the other host's playback as if it were local;

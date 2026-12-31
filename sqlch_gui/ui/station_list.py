@@ -262,6 +262,10 @@ class StationListPanel(Gtk.Box):
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
 
+        btn_preview = Gtk.Button(label="Preview")
+        btn_preview.add_css_class("menu-btn")
+        btn_preview.connect("clicked", lambda b: self._preview_station(popover, station))
+        vbox.append(btn_preview)
         for label, play_next in (("Add to queue", False), ("Play next", True)):
             btn_q = Gtk.Button(label=label)
             btn_q.add_css_class("menu-btn")
@@ -307,6 +311,11 @@ class StationListPanel(Gtk.Box):
         library.set_group(station_id, group)
         popover.popdown()
         self.refresh()
+
+    def _preview_station(self, popover, station):
+        popover.popdown()
+        msg = {"cmd": "preview", "url": station["url"], "duration": 10}
+        threading.Thread(target=lambda: daemon.send(msg), daemon=True).start()
 
     def _queue_station(self, popover, station, play_next):
         popover.popdown()

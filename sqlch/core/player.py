@@ -39,6 +39,8 @@ _item_started: float | None = None  # monotonic time play_target last started an
 _target: Target | None = None  # what _current was started from, for mpv items
 _queued: dict[str, Any] | None = None  # the item mpv plays next by itself, see enqueue()
 _preview_timer: threading.Timer | None = None
+_preview: dict[str, Any] | None = None  # url, over (the main stream); proc and ended if over
+PREVIEW_GRACE = 8  # seconds a preview may take to connect
 _duck_lock = threading.Lock()
 _ducks = 0  # previews playing over the main stream
 _duck_from = 100  # its volume before the first of them
@@ -320,10 +322,12 @@ def _spawn_mpv(url: str, *, video: bool = False, preview: bool = False,
 # ---- public API ----
 
 def stop(notify_user: bool = True) -> None:
-    global _current, _target, _queued, _preview_timer
+    global _current, _target, _queued, _preview, _preview_timer
     if _preview_timer:
         _preview_timer.cancel()
         _preview_timer = None
+    _end_ducked()
+    _preview = None
     from sqlch.core import recorder
     recorder.stop()  # no-op {'ok': False} when idle
     if _current and _current.get("handoff"):
@@ -557,54 +561,95 @@ def playback_failed() -> bool:
     return mpv_get("idle-active") is True
 
 
+def previewing() -> str | None:
+    """The url being previewed."""
+    return _preview["url"] if _preview else None
+
+
+def _end_ducked() -> None:
+    """End a preview that plays over the main stream; its thread fades that back up."""
+    global _preview
+    with _duck_lock:
+        if not _preview or not _preview["over"]:
+            return
+        _preview["ended"] = True
+        proc, _preview = _preview["proc"], None
+    if proc:
+        proc.terminate()
+
+
+def stop_preview() -> None:
+    if not _preview:
+        return
+    if _preview["over"]:
+        _end_ducked()
+    else:
+        stop(notify_user=False)
+
+
+def _ducked_preview(me: dict, duration: int, first: bool) -> None:
+    global _ducks, _preview
+    try:
+        if first:
+            _fade_volume(20, steps=20, duration=1.0)
+        with _duck_lock:
+            if me["ended"]:
+                return
+            me["proc"] = proc = subprocess.Popen(
+                [
+                    "ffplay",
+                    "-nodisp",
+                    "-autoexit",
+                    "-loglevel", "quiet",
+                    "-t", str(duration),
+                    "-i", me["url"],
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        try:
+            # -t counts what was played, so a stream that never answers would hang
+            proc.wait(timeout=duration + PREVIEW_GRACE)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    except OSError:
+        notify.notify("sqlch error", "Previewing over a stream needs ffplay")
+    finally:
+        with _duck_lock:
+            if _preview is me:
+                _preview = None
+            _ducks -= 1
+            last = not _ducks
+        if last:
+            _fade_volume(_duck_from, steps=20, duration=1.0)
+
+
 def preview(url: str, duration: int = 10) -> None:
-    global _preview_timer
+    """Play url for a while, over the main stream if there is one. Replaces the
+    preview before it."""
+    global _preview, _preview_timer, _ducks, _duck_from
 
     url = require_stream_url(url)
-    if _preview_timer:
-        _preview_timer.cancel()
-        _preview_timer = None
 
-    was_playing = _current is not None and mpv_socket().exists()
-
-    if was_playing:
-        def _ducked_preview() -> None:
-            global _ducks, _duck_from
-            with _duck_lock:
-                if not _ducks:
-                    vol = mpv_get("volume")
-                    _duck_from = 100 if vol is None else round(vol)
-                _ducks += 1
-            _fade_volume(20, steps=20, duration=1.0)
-
-            try:
-                subprocess.run(
-                    [
-                        "ffplay",
-                        "-nodisp",
-                        "-autoexit",
-                        "-loglevel", "quiet",
-                        "-t", str(duration),
-                        "-i", url,
-                    ],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except OSError:
-                notify.notify("sqlch error", "Previewing over a stream needs ffplay")
-            finally:
-                with _duck_lock:
-                    _ducks -= 1
-                    last = not _ducks
-                if last:
-                    _fade_volume(_duck_from, steps=20, duration=1.0)
-
-        threading.Thread(target=_ducked_preview, daemon=True).start()
+    if _current is not None and mpv_socket().exists():
+        with _duck_lock:
+            first = not _ducks
+            if first:
+                vol = mpv_get("volume")
+                _duck_from = 100 if vol is None else round(vol)
+            _ducks += 1  # before the old one ends, so the stream stays down between them
+        _end_ducked()
+        me = {"url": url, "over": True, "proc": None, "ended": False}
+        with _duck_lock:
+            _preview = me
+        threading.Thread(target=_ducked_preview, args=(me, duration, first), daemon=True).start()
 
     else:
         stop(notify_user=False)
         _spawn_mpv(url, preview=True)
+        _preview = {"url": url, "over": False}
 
         _preview_timer = threading.Timer(duration, stop)
         _preview_timer.daemon = True
